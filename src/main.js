@@ -35,7 +35,8 @@ const planeSettings = {
   width: 5,
   height: 5,
   segmentsX: 100,
-  segmentsY: 100
+  segmentsY: 100,
+  wireframe: false
 }
 
 let planeGeometry = null
@@ -235,6 +236,15 @@ planeFolder.add(planeSettings, 'width', 1, 50, 1).name('Width').onChange(createP
 planeFolder.add(planeSettings, 'height', 1, 50, 1).name('Height').onChange(createPlane)
 planeFolder.add(planeSettings, 'segmentsX', 10, 200, 10).name('Segments X').onChange(createPlane)
 planeFolder.add(planeSettings, 'segmentsY', 10, 200, 10).name('Segments Y').onChange(createPlane)
+planeFolder.add(planeSettings, 'wireframe').name('Wireframe').onChange((value) => {
+  planeMaterial.wireframe = value
+  // Set color to black in wireframe mode for better visibility
+  if (value) {
+    planeMaterial.color.setHex(0x000000)
+  } else {
+    planeMaterial.color.setHex(0xffffff)
+  }
+})
 planeFolder.open()
 
 const environmentFolder = gui.addFolder('Environment')
