@@ -44,7 +44,7 @@ scene.add(plane)
 
 // HDRI settings
 const hdriSettings = {
-  showBackground: true,
+  showBackground: false,
   backgroundColor: '#ffffff',
   rotationX: 0,
   rotationY: 0,
@@ -161,7 +161,7 @@ const waveParams = {
   speed: 0.2,
   alignment: 0.5,
   direction: 0,
-  waveCount: 4
+  waveCount: 2
 }
 
 // Define multiple wave components with varying properties
