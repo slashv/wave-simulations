@@ -30,17 +30,52 @@ const controls = new OrbitControls(camera, renderer.domElement)
 controls.enableDamping = true
 controls.dampingFactor = 0.05
 
-// Create subdivided plane with reflective material
-const planeGeometry = new THREE.PlaneGeometry(5, 5, 100, 100)
+// Plane settings
+const planeSettings = {
+  width: 5,
+  height: 5,
+  segmentsX: 100,
+  segmentsY: 100
+}
+
+let planeGeometry = null
+let plane = null
 const planeMaterial = new THREE.MeshStandardMaterial({
   color: 0xffffff,
   metalness: 0.9,
   roughness: 0.1,
   envMapIntensity: 1.0
 })
-const plane = new THREE.Mesh(planeGeometry, planeMaterial)
-plane.rotation.x = -Math.PI / 2 // Rotate to lay flat
-scene.add(plane)
+
+let originalPositions = null
+
+function createPlane() {
+  // Remove existing plane
+  if (plane) {
+    scene.remove(plane)
+  }
+  if (planeGeometry) {
+    planeGeometry.dispose()
+  }
+
+  // Create new plane with current settings
+  planeGeometry = new THREE.PlaneGeometry(
+    planeSettings.width,
+    planeSettings.height,
+    planeSettings.segmentsX,
+    planeSettings.segmentsY
+  )
+
+  // Store original vertex positions
+  const positionAttribute = planeGeometry.attributes.position
+  originalPositions = new Float32Array(positionAttribute.array)
+
+  plane = new THREE.Mesh(planeGeometry, planeMaterial)
+  plane.rotation.x = -Math.PI / 2 // Rotate to lay flat
+  scene.add(plane)
+}
+
+createPlane()
 
 // HDRI settings
 const hdriSettings = {
@@ -195,6 +230,13 @@ materialFolder.add(planeMaterial, 'roughness', 0, 1, 0.01).name('Roughness')
 materialFolder.add(planeMaterial, 'envMapIntensity', 0, 3, 0.1).name('Env Map Intensity')
 materialFolder.open()
 
+const planeFolder = gui.addFolder('Plane Settings')
+planeFolder.add(planeSettings, 'width', 1, 50, 1).name('Width').onChange(createPlane)
+planeFolder.add(planeSettings, 'height', 1, 50, 1).name('Height').onChange(createPlane)
+planeFolder.add(planeSettings, 'segmentsX', 10, 200, 10).name('Segments X').onChange(createPlane)
+planeFolder.add(planeSettings, 'segmentsY', 10, 200, 10).name('Segments Y').onChange(createPlane)
+planeFolder.open()
+
 const environmentFolder = gui.addFolder('Environment')
 environmentFolder.add(hdriSettings, 'showBackground').name('Show HDRI Background').onChange((value) => {
   if (hdriSphere) {
@@ -212,10 +254,6 @@ environmentFolder.add(hdriSettings, 'rotationX', -180, 180, 1).name('Rotation X 
 environmentFolder.add(hdriSettings, 'rotationY', -180, 180, 1).name('Rotation Y (Yaw)').onChange(updateHDRIRotation)
 environmentFolder.add(hdriSettings, 'rotationZ', -180, 180, 1).name('Rotation Z (Roll)').onChange(updateHDRIRotation)
 environmentFolder.open()
-
-// Store original vertex positions
-const positionAttribute = planeGeometry.attributes.position
-const originalPositions = new Float32Array(positionAttribute.array)
 
 // Gerstner wave function
 function gerstnerWave(x, z, waveData, time, globalDirection, globalAlignment, globalScale, globalSteepness, activeWaveCount) {
@@ -268,45 +306,48 @@ function animate() {
   time += 0.016 * waveParams.speed
 
   // Update wave vertices using Gerstner waves
-  const activeWaveCount = Math.floor(waveParams.waveCount)
+  if (planeGeometry && originalPositions) {
+    const positionAttribute = planeGeometry.attributes.position
+    const activeWaveCount = Math.floor(waveParams.waveCount)
 
-  for (let i = 0; i < positionAttribute.count; i++) {
-    const origX = originalPositions[i * 3]
-    const origZ = originalPositions[i * 3 + 1]
+    for (let i = 0; i < positionAttribute.count; i++) {
+      const origX = originalPositions[i * 3]
+      const origZ = originalPositions[i * 3 + 1]
 
-    // Accumulate displacement from all wave components
-    let totalX = 0
-    let totalY = 0
-    let totalZ = 0
+      // Accumulate displacement from all wave components
+      let totalX = 0
+      let totalY = 0
+      let totalZ = 0
 
-    // Only use the specified number of waves
-    for (let w = 0; w < activeWaveCount; w++) {
-      const displacement = gerstnerWave(
-        origX,
-        origZ,
-        waves[w],
-        time,
-        waveParams.direction,
-        waveParams.alignment,
-        waveParams.scale,
-        waveParams.steepness,
-        activeWaveCount
-      )
+      // Only use the specified number of waves
+      for (let w = 0; w < activeWaveCount; w++) {
+        const displacement = gerstnerWave(
+          origX,
+          origZ,
+          waves[w],
+          time,
+          waveParams.direction,
+          waveParams.alignment,
+          waveParams.scale,
+          waveParams.steepness,
+          activeWaveCount
+        )
 
-      totalX += displacement.x
-      totalY += displacement.y
-      totalZ += displacement.z
+        totalX += displacement.x
+        totalY += displacement.y
+        totalZ += displacement.z
+      }
+
+      // Apply the accumulated displacement
+      // Note: plane is rotated, so we need to map Gerstner Y to Three.js Z (up)
+      positionAttribute.setX(i, origX + totalX)
+      positionAttribute.setY(i, origZ + totalZ)
+      positionAttribute.setZ(i, totalY) // Height displacement
     }
 
-    // Apply the accumulated displacement
-    // Note: plane is rotated, so we need to map Gerstner Y to Three.js Z (up)
-    positionAttribute.setX(i, origX + totalX)
-    positionAttribute.setY(i, origZ + totalZ)
-    positionAttribute.setZ(i, totalY) // Height displacement
+    positionAttribute.needsUpdate = true
+    planeGeometry.computeVertexNormals() // Recalculate normals for proper lighting/reflections
   }
-
-  positionAttribute.needsUpdate = true
-  planeGeometry.computeVertexNormals() // Recalculate normals for proper lighting/reflections
 
   controls.update()
   renderer.render(scene, camera)
