@@ -21,7 +21,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: true })
 renderer.setSize(window.innerWidth, window.innerHeight)
 renderer.setPixelRatio(window.devicePixelRatio)
 renderer.toneMapping = THREE.ACESFilmicToneMapping
-renderer.toneMappingExposure = 1.0
+renderer.toneMappingExposure = 1.5
+renderer.outputColorSpace = THREE.SRGBColorSpace
 document.querySelector('#app').appendChild(renderer.domElement)
 
 // Orbit controls
@@ -41,13 +42,117 @@ const plane = new THREE.Mesh(planeGeometry, planeMaterial)
 plane.rotation.x = -Math.PI / 2 // Rotate to lay flat
 scene.add(plane)
 
+// HDRI settings
+const hdriSettings = {
+  showBackground: true,
+  backgroundColor: '#ffffff',
+  rotationX: 0,
+  rotationY: 0,
+  rotationZ: 0
+}
+
+let hdriTexture = null
+let hdriSphere = null
+let envSphere = null
+let envScene = null
+let cubeCamera = null
+let pmremGenerator = null
+
+// Function to update HDRI rotation
+function updateHDRIRotation() {
+  if (!hdriSphere) return
+
+  hdriSphere.rotation.x = hdriSettings.rotationX * Math.PI / 180
+  hdriSphere.rotation.y = hdriSettings.rotationY * Math.PI / 180
+  hdriSphere.rotation.z = hdriSettings.rotationZ * Math.PI / 180
+
+  // Also rotate the environment sphere
+  if (envSphere) {
+    envSphere.rotation.x = hdriSettings.rotationX * Math.PI / 180
+    envSphere.rotation.y = hdriSettings.rotationY * Math.PI / 180
+    envSphere.rotation.z = hdriSettings.rotationZ * Math.PI / 180
+
+    // Render environment to cube camera
+    if (cubeCamera && pmremGenerator) {
+      cubeCamera.update(renderer, envScene)
+      const renderTarget = pmremGenerator.fromCubemap(cubeCamera.renderTarget.texture)
+      scene.environment = renderTarget.texture
+    }
+  }
+}
+
+// Setup PMREM Generator for environment
+pmremGenerator = new THREE.PMREMGenerator(renderer)
+pmremGenerator.compileEquirectangularShader()
+
 // Load HDRI environment
 const exrLoader = new EXRLoader()
-exrLoader.load('/hdri.exr', (texture) => {
-  texture.mapping = THREE.EquirectangularReflectionMapping
-  scene.environment = texture
-  scene.background = texture
-})
+exrLoader.load(
+  '/hdri.exr',
+  (texture) => {
+    console.log('HDRI loaded successfully', texture)
+
+    hdriTexture = texture
+
+    // Create background sphere for visual HDRI display
+    const sphereGeometry = new THREE.SphereGeometry(500, 60, 40)
+    sphereGeometry.scale(-1, 1, 1) // Flip inside out
+
+    // Clone texture for background display
+    const bgTexture = texture.clone()
+    bgTexture.mapping = THREE.UVMapping
+    bgTexture.needsUpdate = true
+
+    const sphereMaterial = new THREE.MeshBasicMaterial({
+      map: bgTexture,
+      side: THREE.FrontSide,
+      toneMapped: false
+    })
+
+    hdriSphere = new THREE.Mesh(sphereGeometry, sphereMaterial)
+    hdriSphere.visible = hdriSettings.showBackground
+    scene.add(hdriSphere)
+
+    // Create separate environment scene with sphere for reflections
+    envScene = new THREE.Scene()
+
+    const envSphereGeometry = new THREE.SphereGeometry(100, 60, 40)
+    envSphereGeometry.scale(-1, 1, 1)
+
+    const envTexture = texture.clone()
+    envTexture.mapping = THREE.UVMapping
+    envTexture.needsUpdate = true
+
+    const envSphereMaterial = new THREE.MeshBasicMaterial({
+      map: envTexture,
+      side: THREE.FrontSide
+    })
+
+    envSphere = new THREE.Mesh(envSphereGeometry, envSphereMaterial)
+    envScene.add(envSphere)
+
+    // Create cube camera for environment
+    cubeCamera = new THREE.CubeCamera(0.1, 1000, new THREE.WebGLCubeRenderTarget(512))
+    cubeCamera.update(renderer, envScene)
+
+    // Generate environment map from cube camera
+    const renderTarget = pmremGenerator.fromCubemap(cubeCamera.renderTarget.texture)
+    scene.environment = renderTarget.texture
+
+    // Set initial background
+    if (!hdriSettings.showBackground) {
+      scene.background = new THREE.Color(hdriSettings.backgroundColor)
+    }
+
+    updateHDRIRotation()
+  },
+  (progress) => {
+    console.log('Loading HDRI:', (progress.loaded / progress.total * 100).toFixed(2) + '%')
+  },
+  (error) => {
+    console.error('Error loading HDRI:', error)
+  }
+)
 
 // Gerstner wave parameters
 const waveParams = {
@@ -89,6 +194,24 @@ materialFolder.add(planeMaterial, 'metalness', 0, 1, 0.01).name('Metalness')
 materialFolder.add(planeMaterial, 'roughness', 0, 1, 0.01).name('Roughness')
 materialFolder.add(planeMaterial, 'envMapIntensity', 0, 3, 0.1).name('Env Map Intensity')
 materialFolder.open()
+
+const environmentFolder = gui.addFolder('Environment')
+environmentFolder.add(hdriSettings, 'showBackground').name('Show HDRI Background').onChange((value) => {
+  if (hdriSphere) {
+    hdriSphere.visible = value
+    scene.background = value ? null : new THREE.Color(hdriSettings.backgroundColor)
+  }
+})
+environmentFolder.addColor(hdriSettings, 'backgroundColor').name('Background Color').onChange((value) => {
+  if (!hdriSettings.showBackground) {
+    scene.background = new THREE.Color(value)
+  }
+})
+environmentFolder.add(renderer, 'toneMappingExposure', 0, 5, 0.1).name('Exposure')
+environmentFolder.add(hdriSettings, 'rotationX', -180, 180, 1).name('Rotation X (Pitch)').onChange(updateHDRIRotation)
+environmentFolder.add(hdriSettings, 'rotationY', -180, 180, 1).name('Rotation Y (Yaw)').onChange(updateHDRIRotation)
+environmentFolder.add(hdriSettings, 'rotationZ', -180, 180, 1).name('Rotation Z (Roll)').onChange(updateHDRIRotation)
+environmentFolder.open()
 
 // Store original vertex positions
 const positionAttribute = planeGeometry.attributes.position
