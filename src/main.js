@@ -1,11 +1,11 @@
 import './style.css'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls'
+import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader'
 import GUI from 'lil-gui'
 
 // Scene setup
 const scene = new THREE.Scene()
-scene.background = new THREE.Color(0xffffff)
 
 // Camera setup
 const camera = new THREE.PerspectiveCamera(
@@ -20,6 +20,8 @@ camera.position.set(0, 2, 5)
 const renderer = new THREE.WebGLRenderer({ antialias: true })
 renderer.setSize(window.innerWidth, window.innerHeight)
 renderer.setPixelRatio(window.devicePixelRatio)
+renderer.toneMapping = THREE.ACESFilmicToneMapping
+renderer.toneMappingExposure = 1.0
 document.querySelector('#app').appendChild(renderer.domElement)
 
 // Orbit controls
@@ -27,15 +29,25 @@ const controls = new OrbitControls(camera, renderer.domElement)
 controls.enableDamping = true
 controls.dampingFactor = 0.05
 
-// Create subdivided plane with wireframe
-const planeGeometry = new THREE.PlaneGeometry(5, 5, 20, 20)
-const planeMaterial = new THREE.MeshBasicMaterial({
-  color: 0x000000,
-  wireframe: true
+// Create subdivided plane with reflective material
+const planeGeometry = new THREE.PlaneGeometry(5, 5, 100, 100)
+const planeMaterial = new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  metalness: 0.9,
+  roughness: 0.1,
+  envMapIntensity: 1.0
 })
 const plane = new THREE.Mesh(planeGeometry, planeMaterial)
 plane.rotation.x = -Math.PI / 2 // Rotate to lay flat
 scene.add(plane)
+
+// Load HDRI environment
+const exrLoader = new EXRLoader()
+exrLoader.load('/hdri.exr', (texture) => {
+  texture.mapping = THREE.EquirectangularReflectionMapping
+  scene.environment = texture
+  scene.background = texture
+})
 
 // Gerstner wave parameters
 const waveParams = {
@@ -62,12 +74,21 @@ const waves = [
 
 // GUI controls
 const gui = new GUI()
-gui.add(waveParams, 'scale', 0, 1, 0.01).name('Wave Scale')
-gui.add(waveParams, 'steepness', 0, 1, 0.01).name('Choppiness')
-gui.add(waveParams, 'speed', 0, 3, 0.1).name('Speed')
-gui.add(waveParams, 'alignment', 0, 1, 0.01).name('Alignment')
-gui.add(waveParams, 'direction', 0, 360, 1).name('Direction (°)')
-gui.add(waveParams, 'waveCount', 1, 8, 1).name('Wave Count')
+
+const waveFolder = gui.addFolder('Wave Properties')
+waveFolder.add(waveParams, 'scale', 0, 1, 0.01).name('Wave Scale')
+waveFolder.add(waveParams, 'steepness', 0, 1, 0.01).name('Choppiness')
+waveFolder.add(waveParams, 'speed', 0, 3, 0.1).name('Speed')
+waveFolder.add(waveParams, 'alignment', 0, 1, 0.01).name('Alignment')
+waveFolder.add(waveParams, 'direction', 0, 360, 1).name('Direction (°)')
+waveFolder.add(waveParams, 'waveCount', 1, 8, 1).name('Wave Count')
+waveFolder.open()
+
+const materialFolder = gui.addFolder('Material Properties')
+materialFolder.add(planeMaterial, 'metalness', 0, 1, 0.01).name('Metalness')
+materialFolder.add(planeMaterial, 'roughness', 0, 1, 0.01).name('Roughness')
+materialFolder.add(planeMaterial, 'envMapIntensity', 0, 3, 0.1).name('Env Map Intensity')
+materialFolder.open()
 
 // Store original vertex positions
 const positionAttribute = planeGeometry.attributes.position
@@ -162,6 +183,7 @@ function animate() {
   }
 
   positionAttribute.needsUpdate = true
+  planeGeometry.computeVertexNormals() // Recalculate normals for proper lighting/reflections
 
   controls.update()
   renderer.render(scene, camera)
