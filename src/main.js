@@ -106,7 +106,8 @@ function createPlane() {
   plane.rotation.x = -Math.PI / 2 // Rotate to lay flat
   scene.add(plane)
 
-  needsBVHRebuild = true
+  // Rebuild path tracer BVH when geometry changes
+  pathTracer.setScene(scene, camera)
 }
 
 createPlane()
@@ -520,19 +521,19 @@ waveFolder.open()
 
 const materialFolder = gui.addFolder('Material Properties')
 materialFolder.add(planeMaterial, 'metalness', 0, 1, 0.01).name('Metalness').onChange(() => {
-  pathTracer.reset()
+  pathTracer.updateMaterials()
   saveSettings()
 })
 materialFolder.add(planeMaterial, 'roughness', 0, 1, 0.01).name('Roughness').onChange(() => {
-  pathTracer.reset()
+  pathTracer.updateMaterials()
   saveSettings()
 })
 materialFolder.add(planeMaterial, 'clearcoat', 0, 1, 0.01).name('Clearcoat').onChange(() => {
-  pathTracer.reset()
+  pathTracer.updateMaterials()
   saveSettings()
 })
 materialFolder.add(planeMaterial, 'clearcoatRoughness', 0, 1, 0.01).name('Clearcoat Roughness').onChange(() => {
-  pathTracer.reset()
+  pathTracer.updateMaterials()
   saveSettings()
 })
 materialFolder.open()
@@ -558,21 +559,21 @@ planeFolder.add(planeSettings, 'segmentsY', 10, 200, 10).name('Segments Y').onCh
 const environmentFolder = gui.addFolder('Environment')
 environmentFolder.add(hdriSettings, 'showBackground').name('Show HDRI Background').onChange((value) => {
   scene.background = value ? hdriTexture : new THREE.Color(hdriSettings.backgroundColor)
-  pathTracer.reset()
+  pathTracer.updateEnvironment()
   saveSettings()
 })
 environmentFolder.addColor(hdriSettings, 'backgroundColor').name('Background Color').onChange((value) => {
   if (!hdriSettings.showBackground) {
     scene.background = new THREE.Color(value)
   }
-  pathTracer.reset()
+  pathTracer.updateEnvironment()
   saveSettings()
 })
 environmentFolder.add(renderer, 'toneMappingExposure', 0, 5, 0.1).name('Exposure').onChange(() => {
   saveSettings()
 })
 environmentFolder.add(hdriSettings, 'intensity', 0, 5, 0.1).name('HDRI Intensity').onChange(() => {
-  pathTracer.reset()
+  pathTracer.updateEnvironment()
   saveSettings()
 })
 environmentFolder.open()
@@ -739,8 +740,7 @@ function animate() {
 
   // Rebuild BVH if needed (throttled for animated waves)
   if (needsBVHRebuild && (waveParams.paused || now - lastBVHUpdate > BVH_UPDATE_INTERVAL)) {
-    pathTracer.updateBVH()
-    pathTracer.reset()
+    pathTracer.setScene(scene, camera)
     needsBVHRebuild = false
     lastBVHUpdate = now
   }
