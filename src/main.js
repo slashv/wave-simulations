@@ -153,17 +153,33 @@ const fragmentShader = `
     vec2 baseReflectionUV = vReflectionCoords.xy / vReflectionCoords.w;
 
     // Perturb the UV based on the surface normal to simulate wave distortion
-    // Use the tangent-space normal components to offset the reflection
     vec3 viewSpaceNormal = normalize((vec4(normal, 0.0)).xyz);
-    vec2 normalDistortion = viewSpaceNormal.xz * 0.1; // Distortion strength
-
+    vec2 normalDistortion = viewSpaceNormal.xz * 0.1;
     vec2 reflectionUV = baseReflectionUV + normalDistortion;
 
     // Clamp UV to valid range
     reflectionUV = clamp(reflectionUV, 0.0, 1.0);
 
-    // Sample scene reflection using perturbed UVs based on normals
-    vec4 sceneReflection = texture2D(reflectionMap, reflectionUV);
+    // Apply roughness-based blur by sampling multiple times
+    vec4 sceneReflection = vec4(0.0);
+    float blurSize = roughness * 0.01; // Blur kernel size based on roughness
+
+    if (roughness < 0.01) {
+      // No blur for smooth surfaces
+      sceneReflection = texture2D(reflectionMap, reflectionUV);
+    } else {
+      // Box blur with 25 samples (5x5 kernel)
+      float samples = 0.0;
+      for (float x = -2.0; x <= 2.0; x += 1.0) {
+        for (float y = -2.0; y <= 2.0; y += 1.0) {
+          vec2 offset = vec2(x, y) * blurSize;
+          vec2 sampleUV = clamp(reflectionUV + offset, 0.0, 1.0);
+          sceneReflection += texture2D(reflectionMap, sampleUV);
+          samples += 1.0;
+        }
+      }
+      sceneReflection /= samples;
+    }
 
     // Sample HDRI for fallback
     vec3 rotatedReflectDir = hdriRotationMatrix * reflectDir;
@@ -238,7 +254,7 @@ function createPlane() {
 
 // HDRI settings
 const hdriSettings = {
-  showBackground: false,
+  showBackground: true,
   backgroundColor: '#ffffff',
   rotationX: 0,
   rotationY: 0,
