@@ -768,8 +768,10 @@ function animate() {
   if (ptSettings.enabled) {
     const status = waveParams.paused ? '(Static - Converging)' : '(Animating - Noisy)'
     const hint = waveParams.paused ? '✓ Animation paused - converging' : '💡 Pause animation for clean render'
+    // Pad sample count to prevent jitter (5 digits = up to 99999 samples)
+    const sampleCount = String(pathTracer.samples).padStart(5, ' ')
     statsDiv.innerHTML = `
-      Samples: ${pathTracer.samples} ${status}
+      Samples: ${sampleCount} ${status}
       Bounces: ${pathTracer.bounces}
       Tiles: ${pathTracer.tiles.x}x${pathTracer.tiles.y}
       ${hint}
