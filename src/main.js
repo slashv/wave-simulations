@@ -197,45 +197,213 @@ const waveParams = {
   speed: 0.2,
   alignment: 0.5,
   direction: 0,
-  waveCount: 2
+  waveCount: 8,
+  seed: 1
 }
 
-// Define multiple wave components with varying properties
-// These define the maximum spread when alignment = 0
-const waves = [
-  { amplitude: 0.3, wavelength: 2.0, directionOffset: 0 },
-  { amplitude: 0.25, wavelength: 1.5, directionOffset: 90 },
-  { amplitude: 0.2, wavelength: 1.2, directionOffset: 180 },
-  { amplitude: 0.15, wavelength: 1.0, directionOffset: 270 },
-  { amplitude: 0.12, wavelength: 0.8, directionOffset: 45 },
-  { amplitude: 0.1, wavelength: 0.6, directionOffset: 135 },
-  { amplitude: 0.08, wavelength: 0.5, directionOffset: 225 },
-  { amplitude: 0.06, wavelength: 0.4, directionOffset: 315 }
-]
+// Seeded random number generator (using Mulberry32)
+function seededRandom(seed) {
+  return function() {
+    seed = (seed + 0x6D2B79F5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+// Generate waves based on seed
+let waves = []
+
+function generateWaves(seed) {
+  const random = seededRandom(seed)
+  const newWaves = []
+
+  // Base wavelengths for different wave scales
+  const baseWavelengths = [2.0, 1.5, 1.2, 1.0, 0.8, 0.6, 0.5, 0.4]
+  const baseAmplitudes = [0.3, 0.25, 0.2, 0.15, 0.12, 0.1, 0.08, 0.06]
+
+  for (let i = 0; i < 8; i++) {
+    // Randomize direction: spread around cardinal directions with variation
+    const baseDirection = i * 45  // Start with evenly distributed
+    const directionSpread = 30    // ±30 degrees variation
+    const directionOffset = baseDirection + (random() * 2 - 1) * directionSpread
+
+    // Randomize wavelength: ±30% variation
+    const wavelengthVariation = 0.3
+    const wavelength = baseWavelengths[i] * (1 + (random() * 2 - 1) * wavelengthVariation)
+
+    // Randomize amplitude: ±20% variation
+    const amplitudeVariation = 0.2
+    const amplitude = baseAmplitudes[i] * (1 + (random() * 2 - 1) * amplitudeVariation)
+
+    // Random phase offset (0 to 2π) - MOST IMPORTANT for breaking uniformity
+    const phaseOffset = random() * Math.PI * 2
+
+    newWaves.push({
+      amplitude,
+      wavelength,
+      directionOffset,
+      phaseOffset
+    })
+  }
+
+  waves = newWaves
+}
+
+// Initialize waves with default seed
+generateWaves(waveParams.seed)
+
+// Default settings for reset
+const defaults = {
+  waveParams: { ...waveParams },
+  planeSettings: { ...planeSettings },
+  hdriSettings: { ...hdriSettings },
+  materialProps: {
+    metalness: planeMaterial.metalness,
+    roughness: planeMaterial.roughness,
+    envMapIntensity: planeMaterial.envMapIntensity
+  },
+  exposure: renderer.toneMappingExposure
+}
+
+// Load settings from localStorage
+function loadSettings() {
+  const saved = localStorage.getItem('three-waves-settings')
+  if (saved) {
+    try {
+      const settings = JSON.parse(saved)
+
+      // Apply wave params
+      if (settings.waveParams) {
+        Object.assign(waveParams, settings.waveParams)
+        generateWaves(waveParams.seed)
+      }
+
+      // Apply plane settings
+      if (settings.planeSettings) {
+        Object.assign(planeSettings, settings.planeSettings)
+        createPlane()
+        if (planeSettings.wireframe) {
+          planeMaterial.wireframe = true
+          planeMaterial.color.setHex(0x000000)
+        }
+      }
+
+      // Apply HDRI settings
+      if (settings.hdriSettings) {
+        Object.assign(hdriSettings, settings.hdriSettings)
+      }
+
+      // Apply material properties
+      if (settings.materialProps) {
+        planeMaterial.metalness = settings.materialProps.metalness
+        planeMaterial.roughness = settings.materialProps.roughness
+        planeMaterial.envMapIntensity = settings.materialProps.envMapIntensity
+      }
+
+      // Apply exposure
+      if (settings.exposure !== undefined) {
+        renderer.toneMappingExposure = settings.exposure
+      }
+    } catch (e) {
+      console.error('Failed to load settings:', e)
+    }
+  }
+}
+
+// Save settings to localStorage
+function saveSettings() {
+  const settings = {
+    waveParams: { ...waveParams },
+    planeSettings: { ...planeSettings },
+    hdriSettings: { ...hdriSettings },
+    materialProps: {
+      metalness: planeMaterial.metalness,
+      roughness: planeMaterial.roughness,
+      envMapIntensity: planeMaterial.envMapIntensity
+    },
+    exposure: renderer.toneMappingExposure
+  }
+  localStorage.setItem('three-waves-settings', JSON.stringify(settings))
+}
+
+// Reset to defaults
+function resetToDefaults() {
+  // Reset wave params
+  Object.assign(waveParams, defaults.waveParams)
+  generateWaves(waveParams.seed)
+
+  // Reset plane settings
+  Object.assign(planeSettings, defaults.planeSettings)
+  createPlane()
+  planeMaterial.wireframe = defaults.planeSettings.wireframe
+  planeMaterial.color.setHex(0xffffff)
+
+  // Reset HDRI settings
+  Object.assign(hdriSettings, defaults.hdriSettings)
+  updateHDRIRotation()
+  if (hdriSphere) {
+    hdriSphere.visible = hdriSettings.showBackground
+    scene.background = hdriSettings.showBackground ? null : new THREE.Color(hdriSettings.backgroundColor)
+  }
+
+  // Reset material properties
+  planeMaterial.metalness = defaults.materialProps.metalness
+  planeMaterial.roughness = defaults.materialProps.roughness
+  planeMaterial.envMapIntensity = defaults.materialProps.envMapIntensity
+
+  // Reset exposure
+  renderer.toneMappingExposure = defaults.exposure
+
+  // Update GUI
+  gui.controllersRecursive().forEach(c => c.updateDisplay())
+
+  // Save reset state
+  saveSettings()
+}
+
+// Load settings on startup
+loadSettings()
 
 // GUI controls
 const gui = new GUI()
 
 const waveFolder = gui.addFolder('Wave Properties')
-waveFolder.add(waveParams, 'scale', 0, 1, 0.01).name('Wave Scale')
-waveFolder.add(waveParams, 'steepness', 0, 1, 0.01).name('Choppiness')
-waveFolder.add(waveParams, 'speed', 0, 3, 0.1).name('Speed')
-waveFolder.add(waveParams, 'alignment', 0, 1, 0.01).name('Alignment')
-waveFolder.add(waveParams, 'direction', 0, 360, 1).name('Direction (°)')
-waveFolder.add(waveParams, 'waveCount', 1, 8, 1).name('Wave Count')
+waveFolder.add(waveParams, 'scale', 0, 1, 0.01).name('Wave Scale').onChange(saveSettings)
+waveFolder.add(waveParams, 'steepness', 0, 1, 0.01).name('Choppiness').onChange(saveSettings)
+waveFolder.add(waveParams, 'speed', 0, 3, 0.1).name('Speed').onChange(saveSettings)
+waveFolder.add(waveParams, 'alignment', 0, 1, 0.01).name('Alignment').onChange(saveSettings)
+waveFolder.add(waveParams, 'direction', 0, 360, 1).name('Direction (°)').onChange(saveSettings)
+waveFolder.add(waveParams, 'waveCount', 1, 8, 1).name('Wave Count').onChange(saveSettings)
+waveFolder.add(waveParams, 'seed', 1, 10000, 1).name('Seed').onChange((value) => {
+  generateWaves(value)
+  saveSettings()
+})
 waveFolder.open()
 
 const materialFolder = gui.addFolder('Material Properties')
-materialFolder.add(planeMaterial, 'metalness', 0, 1, 0.01).name('Metalness')
-materialFolder.add(planeMaterial, 'roughness', 0, 1, 0.01).name('Roughness')
-materialFolder.add(planeMaterial, 'envMapIntensity', 0, 3, 0.1).name('Env Map Intensity')
+materialFolder.add(planeMaterial, 'metalness', 0, 1, 0.01).name('Metalness').onChange(saveSettings)
+materialFolder.add(planeMaterial, 'roughness', 0, 1, 0.01).name('Roughness').onChange(saveSettings)
+materialFolder.add(planeMaterial, 'envMapIntensity', 0, 3, 0.1).name('Env Map Intensity').onChange(saveSettings)
 materialFolder.open()
 
 const planeFolder = gui.addFolder('Plane Settings')
-planeFolder.add(planeSettings, 'width', 1, 50, 1).name('Width').onChange(createPlane)
-planeFolder.add(planeSettings, 'height', 1, 50, 1).name('Height').onChange(createPlane)
-planeFolder.add(planeSettings, 'segmentsX', 10, 200, 10).name('Segments X').onChange(createPlane)
-planeFolder.add(planeSettings, 'segmentsY', 10, 200, 10).name('Segments Y').onChange(createPlane)
+planeFolder.add(planeSettings, 'width', 1, 50, 1).name('Width').onChange(() => {
+  createPlane()
+  saveSettings()
+})
+planeFolder.add(planeSettings, 'height', 1, 50, 1).name('Height').onChange(() => {
+  createPlane()
+  saveSettings()
+})
+planeFolder.add(planeSettings, 'segmentsX', 10, 200, 10).name('Segments X').onChange(() => {
+  createPlane()
+  saveSettings()
+})
+planeFolder.add(planeSettings, 'segmentsY', 10, 200, 10).name('Segments Y').onChange(() => {
+  createPlane()
+  saveSettings()
+})
 planeFolder.add(planeSettings, 'wireframe').name('Wireframe').onChange((value) => {
   planeMaterial.wireframe = value
   // Set color to black in wireframe mode for better visibility
@@ -244,6 +412,7 @@ planeFolder.add(planeSettings, 'wireframe').name('Wireframe').onChange((value) =
   } else {
     planeMaterial.color.setHex(0xffffff)
   }
+  saveSettings()
 })
 planeFolder.open()
 
@@ -253,22 +422,36 @@ environmentFolder.add(hdriSettings, 'showBackground').name('Show HDRI Background
     hdriSphere.visible = value
     scene.background = value ? null : new THREE.Color(hdriSettings.backgroundColor)
   }
+  saveSettings()
 })
 environmentFolder.addColor(hdriSettings, 'backgroundColor').name('Background Color').onChange((value) => {
   if (!hdriSettings.showBackground) {
     scene.background = new THREE.Color(value)
   }
+  saveSettings()
 })
-environmentFolder.add(renderer, 'toneMappingExposure', 0, 5, 0.1).name('Exposure')
-environmentFolder.add(hdriSettings, 'rotationX', -180, 180, 1).name('Rotation X (Pitch)').onChange(updateHDRIRotation)
-environmentFolder.add(hdriSettings, 'rotationY', -180, 180, 1).name('Rotation Y (Yaw)').onChange(updateHDRIRotation)
-environmentFolder.add(hdriSettings, 'rotationZ', -180, 180, 1).name('Rotation Z (Roll)').onChange(updateHDRIRotation)
+environmentFolder.add(renderer, 'toneMappingExposure', 0, 5, 0.1).name('Exposure').onChange(saveSettings)
+environmentFolder.add(hdriSettings, 'rotationX', -180, 180, 1).name('Rotation X (Pitch)').onChange(() => {
+  updateHDRIRotation()
+  saveSettings()
+})
+environmentFolder.add(hdriSettings, 'rotationY', -180, 180, 1).name('Rotation Y (Yaw)').onChange(() => {
+  updateHDRIRotation()
+  saveSettings()
+})
+environmentFolder.add(hdriSettings, 'rotationZ', -180, 180, 1).name('Rotation Z (Roll)').onChange(() => {
+  updateHDRIRotation()
+  saveSettings()
+})
 environmentFolder.open()
+
+// Add reset button
+gui.add({ reset: resetToDefaults }, 'reset').name('Reset to Defaults')
 
 // Gerstner wave function
 function gerstnerWave(x, z, waveData, time, globalDirection, globalAlignment, globalScale, globalSteepness, activeWaveCount) {
   const g = 9.8 // gravity
-  const { amplitude, wavelength, directionOffset } = waveData
+  const { amplitude, wavelength, directionOffset, phaseOffset } = waveData
 
   // Scale amplitude by global scale
   const A = amplitude * globalScale
@@ -287,8 +470,9 @@ function gerstnerWave(x, z, waveData, time, globalDirection, globalAlignment, gl
   const Dx = Math.cos(angle)
   const Dz = Math.sin(angle)
 
-  // Calculate phase (φ = k(D·[x,z] - ct))
-  const phase = k * (Dx * x + Dz * z - c * time)
+  // Calculate phase (φ = k(D·[x,z] - ct) + phaseOffset)
+  // The phaseOffset breaks uniformity by making each wave start at a different point
+  const phase = k * (Dx * x + Dz * z - c * time) + phaseOffset
 
   // Calculate steepness (Q) - constrained to prevent loops
   const Q = globalSteepness / (k * A * activeWaveCount)
