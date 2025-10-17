@@ -253,6 +253,10 @@ function generateWaves(seed) {
 // Initialize waves with default seed
 generateWaves(waveParams.seed)
 
+// Camera viewpoints
+let viewpoints = []
+let isAnimatingCamera = false
+
 // Default settings for reset
 const defaults = {
   waveParams: { ...waveParams },
@@ -264,6 +268,127 @@ const defaults = {
     envMapIntensity: planeMaterial.envMapIntensity
   },
   exposure: renderer.toneMappingExposure
+}
+
+// Smooth camera animation
+function animateCameraToViewpoint(targetPos, targetLookAt, targetQuat, duration = 1000) {
+  if (isAnimatingCamera) return
+
+  isAnimatingCamera = true
+
+  // Disable controls during animation to prevent interference
+  controls.enabled = false
+
+  // Store starting state - IMPORTANT: Clone/copy, don't reference!
+  const startPos = camera.position.clone()
+  const startLookAt = controls.target.clone()
+  const startQuat = camera.quaternion.clone()
+
+  const startTime = Date.now()
+
+  function animate() {
+    const elapsed = Date.now() - startTime
+    const t = Math.min(elapsed / duration, 1)
+
+    // Easing function (ease in-out)
+    const eased = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t
+
+    // Interpolate position
+    camera.position.lerpVectors(startPos, targetPos, eased)
+
+    // Interpolate target
+    controls.target.lerpVectors(startLookAt, targetLookAt, eased)
+
+    // Interpolate rotation using quaternion slerp
+    // This is the key - slerp handles rotation smoothly including roll
+    camera.quaternion.slerpQuaternions(startQuat, targetQuat, eased)
+
+    if (t < 1) {
+      requestAnimationFrame(animate)
+    } else {
+      // Re-enable controls and update to sync internal state
+      controls.enabled = true
+      controls.update()
+      isAnimatingCamera = false
+    }
+  }
+
+  animate()
+}
+
+// Save viewpoint
+function saveViewpoint() {
+  const name = `View (${camera.position.x.toFixed(1)}, ${camera.position.y.toFixed(1)}, ${camera.position.z.toFixed(1)})`
+
+  const viewpoint = {
+    id: Date.now(),
+    name,
+    position: {
+      x: camera.position.x,
+      y: camera.position.y,
+      z: camera.position.z
+    },
+    target: {
+      x: controls.target.x,
+      y: controls.target.y,
+      z: controls.target.z
+    },
+    quaternion: {
+      x: camera.quaternion.x,
+      y: camera.quaternion.y,
+      z: camera.quaternion.z,
+      w: camera.quaternion.w
+    }
+  }
+
+  viewpoints.push(viewpoint)
+  saveSettings()
+  updateViewpointsUI()
+}
+
+// Delete viewpoint
+function deleteViewpoint(id) {
+  viewpoints = viewpoints.filter(v => v.id !== id)
+  saveSettings()
+  updateViewpointsUI()
+}
+
+// Go to viewpoint
+function goToViewpoint(id) {
+  const viewpoint = viewpoints.find(v => v.id === id)
+  if (!viewpoint) return
+
+  const targetPos = new THREE.Vector3(
+    viewpoint.position.x,
+    viewpoint.position.y,
+    viewpoint.position.z
+  )
+  const targetLookAt = new THREE.Vector3(
+    viewpoint.target.x,
+    viewpoint.target.y,
+    viewpoint.target.z
+  )
+  const targetQuat = new THREE.Quaternion(
+    viewpoint.quaternion.x,
+    viewpoint.quaternion.y,
+    viewpoint.quaternion.z,
+    viewpoint.quaternion.w
+  )
+
+  animateCameraToViewpoint(targetPos, targetLookAt, targetQuat)
+}
+
+// Rename viewpoint
+function renameViewpoint(id) {
+  const viewpoint = viewpoints.find(v => v.id === id)
+  if (!viewpoint) return
+
+  const newName = prompt('Enter new name:', viewpoint.name)
+  if (newName && newName.trim()) {
+    viewpoint.name = newName.trim()
+    saveSettings()
+    updateViewpointsUI()
+  }
 }
 
 // Load settings from localStorage
@@ -305,6 +430,11 @@ function loadSettings() {
       if (settings.exposure !== undefined) {
         renderer.toneMappingExposure = settings.exposure
       }
+
+      // Load viewpoints
+      if (settings.viewpoints) {
+        viewpoints = settings.viewpoints
+      }
     } catch (e) {
       console.error('Failed to load settings:', e)
     }
@@ -322,7 +452,8 @@ function saveSettings() {
       roughness: planeMaterial.roughness,
       envMapIntensity: planeMaterial.envMapIntensity
     },
-    exposure: renderer.toneMappingExposure
+    exposure: renderer.toneMappingExposure,
+    viewpoints: viewpoints
   }
   localStorage.setItem('three-waves-settings', JSON.stringify(settings))
 }
@@ -447,6 +578,45 @@ environmentFolder.open()
 
 // Add reset button
 gui.add({ reset: resetToDefaults }, 'reset').name('Reset to Defaults')
+
+// Camera viewpoints folder
+const viewpointsFolder = gui.addFolder('Camera Viewpoints')
+viewpointsFolder.add({ save: saveViewpoint }, 'save').name('💾 Save Current View')
+
+let viewpointControllers = []
+
+function updateViewpointsUI() {
+  // Remove existing viewpoint controllers
+  viewpointControllers.forEach(controller => {
+    controller.destroy()
+  })
+  viewpointControllers = []
+
+  // Add controller for each viewpoint
+  viewpoints.forEach(viewpoint => {
+    const viewpointObj = {
+      go: () => goToViewpoint(viewpoint.id),
+      rename: () => renameViewpoint(viewpoint.id),
+      delete: () => deleteViewpoint(viewpoint.id)
+    }
+
+    // Add go to viewpoint button
+    const goController = viewpointsFolder.add(viewpointObj, 'go').name(`📍 ${viewpoint.name}`)
+    viewpointControllers.push(goController)
+
+    // Add rename button
+    const renameController = viewpointsFolder.add(viewpointObj, 'rename').name(`  ✏️ Rename`)
+    viewpointControllers.push(renameController)
+
+    // Add delete button
+    const deleteController = viewpointsFolder.add(viewpointObj, 'delete').name(`  🗑️ Delete`)
+    viewpointControllers.push(deleteController)
+  })
+}
+
+// Initialize viewpoints UI
+updateViewpointsUI()
+viewpointsFolder.open()
 
 // Gerstner wave function
 function gerstnerWave(x, z, waveData, time, globalDirection, globalAlignment, globalScale, globalSteepness, activeWaveCount) {
