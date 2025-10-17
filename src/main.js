@@ -30,9 +30,13 @@ document.querySelector('#app').appendChild(renderer.domElement)
 
 // Path tracer setup
 const pathTracer = new WebGLPathTracer(renderer)
-pathTracer.setScene(scene, camera)
+pathTracer.renderToCanvas = true // Render directly to canvas
 pathTracer.tiles.set(2, 2) // Reduce tiles for better responsiveness
 pathTracer.bounces = 5 // Number of light bounces
+pathTracer.renderDelay = 50 // Reduce delay for more responsive updates
+pathTracer.minSamples = 1 // Show samples immediately
+pathTracer.fadeDuration = 250 // Quick fade-in
+// Note: setScene() will be called after plane is created
 
 // Path tracer settings
 const ptSettings = {
@@ -745,13 +749,14 @@ function animate() {
     lastBVHUpdate = now
   }
 
-  // Render with path tracer or standard renderer
+  // Render with path tracer
   if (ptSettings.enabled && !ptSettings.pause) {
-    pathTracer.update()
+    pathTracer.renderSample()
+  } else {
+    // Fallback to standard rendering when path tracer is disabled
+    renderer.setRenderTarget(null)
+    renderer.render(scene, camera)
   }
-
-  renderer.setRenderTarget(null)
-  renderer.render(scene, camera)
 
   // Update stats
   if (ptSettings.enabled) {
