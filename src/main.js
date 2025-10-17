@@ -768,14 +768,13 @@ function animate() {
   if (ptSettings.enabled) {
     const status = waveParams.paused ? '(Static - Converging)' : '(Animating - Noisy)'
     const hint = waveParams.paused ? '✓ Animation paused - converging' : '💡 Pause animation for clean render'
-    // Pad sample count to prevent jitter (5 digits = up to 99999 samples)
-    const sampleCount = String(pathTracer.samples).padStart(5, ' ')
+    // Use fixed-width span to prevent jitter
     statsDiv.innerHTML = `
-      Samples: ${sampleCount} ${status}
-      Bounces: ${pathTracer.bounces}
-      Tiles: ${pathTracer.tiles.x}x${pathTracer.tiles.y}
+      Samples: <span style="display: inline-block; min-width: 50px; text-align: right;">${pathTracer.samples}</span> ${status}<br>
+      Bounces: ${pathTracer.bounces}<br>
+      Tiles: ${pathTracer.tiles.x}x${pathTracer.tiles.y}<br>
       ${hint}
-    `.trim()
+    `
   } else {
     statsDiv.innerHTML = 'Path Tracing Disabled'
   }
