@@ -89,11 +89,18 @@ let planeGeometry = null
 let plane = null
 let originalPositions = null
 
+// Planar reflection setup
+let reflectionCamera = null
+let reflectionRenderTarget = null
+
 // Vertex shader - handles Gerstner wave displacement
 const vertexShader = `
+  uniform mat4 textureMatrix;
+
   varying vec3 vPosition;
   varying vec3 vNormal;
   varying vec3 vWorldPosition;
+  varying vec4 vReflectionCoords;
 
   void main() {
     vPosition = position;
@@ -102,21 +109,27 @@ const vertexShader = `
     vec4 worldPosition = modelMatrix * vec4(position, 1.0);
     vWorldPosition = worldPosition.xyz;
 
+    // Calculate reflection coordinates
+    vReflectionCoords = textureMatrix * worldPosition;
+
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `
 
-// Fragment shader - ray tracing for HDRI reflections
+// Fragment shader - planar reflections + HDRI
 const fragmentShader = `
+  uniform sampler2D reflectionMap;
   uniform sampler2D hdriMap;
   uniform vec3 viewPosition;
   uniform float metalness;
   uniform float roughness;
   uniform mat3 hdriRotationMatrix;
+  uniform mat4 textureMatrix;
 
   varying vec3 vPosition;
   varying vec3 vNormal;
   varying vec3 vWorldPosition;
+  varying vec4 vReflectionCoords;
 
   #define PI 3.14159265359
 
@@ -125,76 +138,56 @@ const fragmentShader = `
     vec3 n = normalize(dir);
     vec2 uv;
     uv.x = atan(n.z, n.x) / (2.0 * PI) + 0.5;
-    // Flip Y to match HDRI orientation
     uv.y = 1.0 - (asin(clamp(n.y, -1.0, 1.0)) / PI + 0.5);
     return uv;
   }
 
-  // Simple random for roughness sampling
-  float random(vec2 st) {
-    return fract(sin(dot(st.xy, vec2(12.9898, 78.233))) * 43758.5453123);
-  }
-
   void main() {
-    // Calculate view direction (from surface to camera)
     vec3 viewDir = normalize(viewPosition - vWorldPosition);
-
-    // Use the normal as-is (we flipped the UV mapping instead)
     vec3 normal = normalize(vNormal);
 
-    // Calculate reflection direction
-    // For a camera looking down at a horizontal surface:
-    // - viewDir points up (surface to camera)
-    // - normal points up (surface normal)
-    // - incident ray (-viewDir) points down (camera to surface)
-    // - reflected ray should point up (toward sky)
+    // Sample planar reflection
+    vec2 reflectionUV = vReflectionCoords.xy / vReflectionCoords.w;
+    vec4 sceneReflection = texture2D(reflectionMap, reflectionUV);
+
+    // Sample HDRI for areas not covered by scene reflections
     vec3 reflectDir = reflect(-viewDir, normal);
-
-    // Add roughness by perturbing the reflection direction
-    if (roughness > 0.01) {
-      vec3 randomVec = vec3(
-        random(vWorldPosition.xy) - 0.5,
-        random(vWorldPosition.yz) - 0.5,
-        random(vWorldPosition.zx) - 0.5
-      );
-      reflectDir = normalize(reflectDir + randomVec * roughness * 0.5);
-    }
-
-    // Apply HDRI rotation to the reflection direction
     vec3 rotatedReflectDir = hdriRotationMatrix * reflectDir;
-
-    // Sample HDRI using rotated reflected direction
-    vec2 uv = directionToEquirectangular(rotatedReflectDir);
-    vec4 envColor = texture2D(hdriMap, uv);
-
-    // Apply exposure (matching renderer exposure of 1.5)
+    vec2 hdriUV = directionToEquirectangular(rotatedReflectDir);
+    vec4 envColor = texture2D(hdriMap, hdriUV);
     vec3 hdrColor = envColor.rgb * 1.5;
+    vec3 hdriReflection = ACESFilmicToneMapping(hdrColor);
 
-    // Apply tone mapping to convert HDR to LDR (using Three.js built-in)
-    vec3 toneMappedColor = ACESFilmicToneMapping(hdrColor);
+    // Blend scene reflection with HDRI (prefer scene reflection)
+    vec3 reflection = mix(hdriReflection, sceneReflection.rgb, sceneReflection.a);
 
     // Mix with base color based on metalness
     vec3 baseColor = vec3(1.0);
-    vec3 finalColor = mix(baseColor * toneMappedColor * 0.5, toneMappedColor, metalness);
+    vec3 finalColor = mix(baseColor * reflection * 0.5, reflection, metalness);
 
-    // Simple Fresnel effect
+    // Fresnel effect
     float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 3.0);
-    finalColor = mix(finalColor, toneMappedColor, fresnel * 0.3);
+    finalColor = mix(finalColor, reflection, fresnel * 0.3);
 
     gl_FragColor = vec4(finalColor, 1.0);
   }
 `
 
 function createPlaneMaterial() {
-  if (!hdriTexture) return null
+  if (!hdriTexture || !reflectionRenderTarget) return null
+
+  // Create texture matrix for planar reflections
+  const textureMatrix = new THREE.Matrix4()
 
   return new THREE.ShaderMaterial({
     uniforms: {
+      reflectionMap: { value: reflectionRenderTarget.texture },
       hdriMap: { value: hdriTexture },
       viewPosition: { value: camera.position.clone() },
       metalness: { value: 0.9 },
       roughness: { value: 0.1 },
-      hdriRotationMatrix: { value: new THREE.Matrix3() }
+      hdriRotationMatrix: { value: new THREE.Matrix3() },
+      textureMatrix: { value: textureMatrix }
     },
     vertexShader,
     fragmentShader,
@@ -473,6 +466,20 @@ exrLoader.load(
     hdriTexture.mapping = THREE.EquirectangularReflectionMapping
     hdriTexture.needsUpdate = true
 
+    // Create reflection render target
+    reflectionRenderTarget = new THREE.WebGLRenderTarget(
+      window.innerWidth,
+      window.innerHeight,
+      {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat
+      }
+    )
+
+    // Create reflection camera
+    reflectionCamera = camera.clone()
+
     // Create single background sphere
     const sphereGeometry = new THREE.SphereGeometry(500, 60, 40)
     sphereGeometry.scale(-1, 1, 1)
@@ -495,6 +502,23 @@ exrLoader.load(
     // Create plane with ray-traced material
     planeMaterial = createPlaneMaterial()
     createPlane()
+
+    // Add a red sphere above the plane for testing reflections
+    const testSphereGeometry = new THREE.SphereGeometry(0.5, 32, 32)
+    const testSphereMaterial = new THREE.MeshBasicMaterial({
+      color: 0xff0000
+    })
+    const testSphere = new THREE.Mesh(testSphereGeometry, testSphereMaterial)
+    testSphere.position.set(0, 1, 0)
+    scene.add(testSphere)
+
+    // Add a light so the sphere is visible
+    const light = new THREE.DirectionalLight(0xffffff, 1)
+    light.position.set(5, 10, 5)
+    scene.add(light)
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.5)
+    scene.add(ambientLight)
 
     // Apply saved settings if they exist
     loadSettings()
@@ -703,7 +727,41 @@ function animate() {
     planeGeometry.computeVertexNormals()
   }
 
-  // Update camera position uniform for ray tracing
+  // Render planar reflections
+  if (reflectionCamera && reflectionRenderTarget && plane && planeMaterial) {
+    // Hide the plane from reflection to avoid recursion
+    plane.visible = false
+
+    // Position reflection camera (mirror across Y=0 plane)
+    reflectionCamera.position.copy(camera.position)
+    reflectionCamera.position.y = -camera.position.y
+    reflectionCamera.rotation.copy(camera.rotation)
+    reflectionCamera.rotation.x = -camera.rotation.x
+    reflectionCamera.updateMatrixWorld()
+    reflectionCamera.updateProjectionMatrix()
+
+    // Update texture matrix for correct UV mapping
+    const textureMatrix = new THREE.Matrix4()
+    textureMatrix.set(
+      0.5, 0.0, 0.0, 0.5,
+      0.0, 0.5, 0.0, 0.5,
+      0.0, 0.0, 0.5, 0.5,
+      0.0, 0.0, 0.0, 1.0
+    )
+    textureMatrix.multiply(reflectionCamera.projectionMatrix)
+    textureMatrix.multiply(reflectionCamera.matrixWorldInverse)
+    planeMaterial.uniforms.textureMatrix.value = textureMatrix
+
+    // Render reflection
+    renderer.setRenderTarget(reflectionRenderTarget)
+    renderer.render(scene, reflectionCamera)
+    renderer.setRenderTarget(null)
+
+    // Show the plane again
+    plane.visible = true
+  }
+
+  // Update camera position uniform
   if (planeMaterial) {
     planeMaterial.uniforms.viewPosition.value.copy(camera.position)
   }
