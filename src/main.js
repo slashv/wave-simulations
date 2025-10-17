@@ -2,10 +2,13 @@ import './style.css'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls'
 import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader'
+import { WebGLPathTracer } from 'three-gpu-pathtracer'
+import { MeshBVHHelper } from 'three-mesh-bvh'
 import GUI from 'lil-gui'
 
 // Scene setup
 const scene = new THREE.Scene()
+scene.background = new THREE.Color(0x111111)
 
 // Camera setup
 const camera = new THREE.PerspectiveCamera(
@@ -17,7 +20,7 @@ const camera = new THREE.PerspectiveCamera(
 camera.position.set(0, 2, 5)
 
 // Renderer setup
-const renderer = new THREE.WebGLRenderer({ antialias: true })
+const renderer = new THREE.WebGLRenderer({ antialias: false })
 renderer.setSize(window.innerWidth, window.innerHeight)
 renderer.setPixelRatio(window.devicePixelRatio)
 renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -25,30 +28,58 @@ renderer.toneMappingExposure = 1.5
 renderer.outputColorSpace = THREE.SRGBColorSpace
 document.querySelector('#app').appendChild(renderer.domElement)
 
+// Path tracer setup
+const pathTracer = new WebGLPathTracer(renderer)
+pathTracer.setScene(scene, camera)
+pathTracer.tiles.set(2, 2) // Reduce tiles for better responsiveness
+pathTracer.bounces = 5 // Number of light bounces
+
+// Path tracer settings
+const ptSettings = {
+  enabled: true,
+  samples: 1, // Samples per frame
+  bounces: 5,
+  filterGlossyFactor: 0.5,
+  pause: false,
+  reset: () => {
+    pathTracer.reset()
+  }
+}
+
 // Orbit controls
 const controls = new OrbitControls(camera, renderer.domElement)
 controls.enableDamping = true
 controls.dampingFactor = 0.05
+controls.addEventListener('change', () => {
+  if (ptSettings.enabled && !ptSettings.pause) {
+    pathTracer.reset()
+  }
+})
 
 // Plane settings
 const planeSettings = {
   width: 5,
   height: 5,
   segmentsX: 100,
-  segmentsY: 100,
-  wireframe: false
+  segmentsY: 100
 }
 
 let planeGeometry = null
 let plane = null
-const planeMaterial = new THREE.MeshStandardMaterial({
+const planeMaterial = new THREE.MeshPhysicalMaterial({
   color: 0xffffff,
   metalness: 0.9,
   roughness: 0.1,
-  envMapIntensity: 1.0
+  envMapIntensity: 1.0,
+  clearcoat: 0.5,
+  clearcoatRoughness: 0.1,
+  transmission: 0,
+  ior: 1.33, // Index of refraction for water
+  thickness: 0.5
 })
 
 let originalPositions = null
+let needsBVHRebuild = false
 
 function createPlane() {
   // Remove existing plane
@@ -74,113 +105,47 @@ function createPlane() {
   plane = new THREE.Mesh(planeGeometry, planeMaterial)
   plane.rotation.x = -Math.PI / 2 // Rotate to lay flat
   scene.add(plane)
+
+  needsBVHRebuild = true
 }
 
 createPlane()
 
 // HDRI settings
 const hdriSettings = {
-  showBackground: false,
-  backgroundColor: '#ffffff',
-  rotationX: 0,
+  showBackground: true,
+  backgroundColor: '#111111',
   rotationY: 0,
-  rotationZ: 0
+  intensity: 1.0
 }
 
 let hdriTexture = null
-let hdriSphere = null
-let envSphere = null
-let envScene = null
-let cubeCamera = null
-let pmremGenerator = null
 
 // Function to update HDRI rotation
 function updateHDRIRotation() {
-  if (!hdriSphere) return
-
-  hdriSphere.rotation.x = hdriSettings.rotationX * Math.PI / 180
-  hdriSphere.rotation.y = hdriSettings.rotationY * Math.PI / 180
-  hdriSphere.rotation.z = hdriSettings.rotationZ * Math.PI / 180
-
-  // Also rotate the environment sphere
-  if (envSphere) {
-    envSphere.rotation.x = hdriSettings.rotationX * Math.PI / 180
-    envSphere.rotation.y = hdriSettings.rotationY * Math.PI / 180
-    envSphere.rotation.z = hdriSettings.rotationZ * Math.PI / 180
-
-    // Render environment to cube camera
-    if (cubeCamera && pmremGenerator) {
-      cubeCamera.update(renderer, envScene)
-      const renderTarget = pmremGenerator.fromCubemap(cubeCamera.renderTarget.texture)
-      scene.environment = renderTarget.texture
-    }
+  if (hdriTexture && scene.environment) {
+    scene.environment.mapping = THREE.EquirectangularReflectionMapping
+    // Note: HDRI rotation in path tracer requires scene rebuild
+    pathTracer.reset()
   }
 }
-
-// Setup PMREM Generator for environment
-pmremGenerator = new THREE.PMREMGenerator(renderer)
-pmremGenerator.compileEquirectangularShader()
 
 // Load HDRI environment
 const exrLoader = new EXRLoader()
 exrLoader.load(
   '/hdri.exr',
   (texture) => {
-    console.log('HDRI loaded successfully', texture)
+    console.log('HDRI loaded successfully')
 
     hdriTexture = texture
+    hdriTexture.mapping = THREE.EquirectangularReflectionMapping
 
-    // Create background sphere for visual HDRI display
-    const sphereGeometry = new THREE.SphereGeometry(500, 60, 40)
-    sphereGeometry.scale(-1, 1, 1) // Flip inside out
-
-    // Clone texture for background display
-    const bgTexture = texture.clone()
-    bgTexture.mapping = THREE.UVMapping
-    bgTexture.needsUpdate = true
-
-    const sphereMaterial = new THREE.MeshBasicMaterial({
-      map: bgTexture,
-      side: THREE.FrontSide,
-      toneMapped: false
-    })
-
-    hdriSphere = new THREE.Mesh(sphereGeometry, sphereMaterial)
-    hdriSphere.visible = hdriSettings.showBackground
-    scene.add(hdriSphere)
-
-    // Create separate environment scene with sphere for reflections
-    envScene = new THREE.Scene()
-
-    const envSphereGeometry = new THREE.SphereGeometry(100, 60, 40)
-    envSphereGeometry.scale(-1, 1, 1)
-
-    const envTexture = texture.clone()
-    envTexture.mapping = THREE.UVMapping
-    envTexture.needsUpdate = true
-
-    const envSphereMaterial = new THREE.MeshBasicMaterial({
-      map: envTexture,
-      side: THREE.FrontSide
-    })
-
-    envSphere = new THREE.Mesh(envSphereGeometry, envSphereMaterial)
-    envScene.add(envSphere)
-
-    // Create cube camera for environment
-    cubeCamera = new THREE.CubeCamera(0.1, 1000, new THREE.WebGLCubeRenderTarget(512))
-    cubeCamera.update(renderer, envScene)
-
-    // Generate environment map from cube camera
-    const renderTarget = pmremGenerator.fromCubemap(cubeCamera.renderTarget.texture)
-    scene.environment = renderTarget.texture
-
-    // Set initial background
-    if (!hdriSettings.showBackground) {
-      scene.background = new THREE.Color(hdriSettings.backgroundColor)
-    }
+    // Set environment for path tracer
+    scene.environment = hdriTexture
+    scene.background = hdriSettings.showBackground ? hdriTexture : new THREE.Color(hdriSettings.backgroundColor)
 
     updateHDRIRotation()
+    pathTracer.reset()
   },
   (progress) => {
     // console.log('Loading HDRI:', (progress.loaded / progress.total * 100).toFixed(2) + '%')
@@ -198,7 +163,8 @@ const waveParams = {
   alignment: 0.5,
   direction: 0,
   waveCount: 8,
-  seed: 1
+  seed: 1,
+  paused: false
 }
 
 // Seeded random number generator (using Mulberry32)
@@ -265,9 +231,11 @@ const defaults = {
   materialProps: {
     metalness: planeMaterial.metalness,
     roughness: planeMaterial.roughness,
-    envMapIntensity: planeMaterial.envMapIntensity
+    clearcoat: planeMaterial.clearcoat,
+    clearcoatRoughness: planeMaterial.clearcoatRoughness
   },
-  exposure: renderer.toneMappingExposure
+  exposure: renderer.toneMappingExposure,
+  ptSettings: { ...ptSettings }
 }
 
 // Smooth camera animation
@@ -275,11 +243,8 @@ function animateCameraToViewpoint(targetPos, targetLookAt, targetQuat, duration 
   if (isAnimatingCamera) return
 
   isAnimatingCamera = true
-
-  // Disable controls during animation to prevent interference
   controls.enabled = false
 
-  // Store starting state - IMPORTANT: Clone/copy, don't reference!
   const startPos = camera.position.clone()
   const startLookAt = controls.target.clone()
   const startQuat = camera.quaternion.clone()
@@ -293,20 +258,15 @@ function animateCameraToViewpoint(targetPos, targetLookAt, targetQuat, duration 
     // Easing function (ease in-out)
     const eased = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t
 
-    // Interpolate position
     camera.position.lerpVectors(startPos, targetPos, eased)
-
-    // Interpolate target
     controls.target.lerpVectors(startLookAt, targetLookAt, eased)
-
-    // Interpolate rotation using quaternion slerp
-    // This is the key - slerp handles rotation smoothly including roll
     camera.quaternion.slerpQuaternions(startQuat, targetQuat, eased)
+
+    pathTracer.reset()
 
     if (t < 1) {
       requestAnimationFrame(animate)
     } else {
-      // Re-enable controls and update to sync internal state
       controls.enabled = true
       controls.update()
       isAnimatingCamera = false
@@ -393,7 +353,7 @@ function renameViewpoint(id) {
 
 // Load settings from localStorage
 function loadSettings() {
-  const saved = localStorage.getItem('three-waves-settings')
+  const saved = localStorage.getItem('three-waves-pathtracer-settings')
   if (saved) {
     try {
       const settings = JSON.parse(saved)
@@ -408,10 +368,6 @@ function loadSettings() {
       if (settings.planeSettings) {
         Object.assign(planeSettings, settings.planeSettings)
         createPlane()
-        if (planeSettings.wireframe) {
-          planeMaterial.wireframe = true
-          planeMaterial.color.setHex(0x000000)
-        }
       }
 
       // Apply HDRI settings
@@ -427,14 +383,24 @@ function loadSettings() {
         if (settings.materialProps.roughness !== undefined) {
           planeMaterial.roughness = settings.materialProps.roughness
         }
-        if (settings.materialProps.envMapIntensity !== undefined) {
-          planeMaterial.envMapIntensity = settings.materialProps.envMapIntensity
+        if (settings.materialProps.clearcoat !== undefined) {
+          planeMaterial.clearcoat = settings.materialProps.clearcoat
+        }
+        if (settings.materialProps.clearcoatRoughness !== undefined) {
+          planeMaterial.clearcoatRoughness = settings.materialProps.clearcoatRoughness
         }
       }
 
       // Apply exposure
       if (settings.exposure !== undefined) {
         renderer.toneMappingExposure = settings.exposure
+      }
+
+      // Apply path tracer settings
+      if (settings.ptSettings) {
+        Object.assign(ptSettings, settings.ptSettings)
+        pathTracer.bounces = ptSettings.bounces
+        pathTracer.filterGlossyFactor = ptSettings.filterGlossyFactor
       }
 
       // Load viewpoints
@@ -456,12 +422,18 @@ function saveSettings() {
     materialProps: {
       metalness: planeMaterial.metalness,
       roughness: planeMaterial.roughness,
-      envMapIntensity: planeMaterial.envMapIntensity
+      clearcoat: planeMaterial.clearcoat,
+      clearcoatRoughness: planeMaterial.clearcoatRoughness
     },
     exposure: renderer.toneMappingExposure,
+    ptSettings: {
+      bounces: ptSettings.bounces,
+      filterGlossyFactor: ptSettings.filterGlossyFactor,
+      enabled: ptSettings.enabled
+    },
     viewpoints: viewpoints
   }
-  localStorage.setItem('three-waves-settings', JSON.stringify(settings))
+  localStorage.setItem('three-waves-pathtracer-settings', JSON.stringify(settings))
 }
 
 // Reset to defaults
@@ -473,30 +445,31 @@ function resetToDefaults() {
   // Reset plane settings
   Object.assign(planeSettings, defaults.planeSettings)
   createPlane()
-  planeMaterial.wireframe = defaults.planeSettings.wireframe
-  planeMaterial.color.setHex(0xffffff)
 
   // Reset HDRI settings
   Object.assign(hdriSettings, defaults.hdriSettings)
   updateHDRIRotation()
-  if (hdriSphere) {
-    hdriSphere.visible = hdriSettings.showBackground
-    scene.background = hdriSettings.showBackground ? null : new THREE.Color(hdriSettings.backgroundColor)
-  }
 
   // Reset material properties
   planeMaterial.metalness = defaults.materialProps.metalness
   planeMaterial.roughness = defaults.materialProps.roughness
-  planeMaterial.envMapIntensity = defaults.materialProps.envMapIntensity
+  planeMaterial.clearcoat = defaults.materialProps.clearcoat
+  planeMaterial.clearcoatRoughness = defaults.materialProps.clearcoatRoughness
 
   // Reset exposure
   renderer.toneMappingExposure = defaults.exposure
+
+  // Reset path tracer settings
+  Object.assign(ptSettings, defaults.ptSettings)
+  pathTracer.bounces = ptSettings.bounces
 
   // Update GUI
   gui.controllersRecursive().forEach(c => c.updateDisplay())
 
   // Save reset state
   saveSettings()
+
+  pathTracer.reset()
 }
 
 // Load settings on startup
@@ -505,7 +478,34 @@ loadSettings()
 // GUI controls
 const gui = new GUI()
 
+// Path Tracer folder
+const ptFolder = gui.addFolder('Path Tracer')
+ptFolder.add(ptSettings, 'enabled').name('Enable Path Tracing').onChange((value) => {
+  if (value) {
+    pathTracer.reset()
+  }
+  saveSettings()
+})
+ptFolder.add(ptSettings, 'pause').name('Pause Accumulation').onChange((value) => {
+  if (!value) {
+    pathTracer.reset()
+  }
+})
+ptFolder.add(ptSettings, 'bounces', 1, 20, 1).name('Light Bounces').onChange((value) => {
+  pathTracer.bounces = value
+  pathTracer.reset()
+  saveSettings()
+})
+ptFolder.add(ptSettings, 'filterGlossyFactor', 0, 1, 0.05).name('Glossy Filter').onChange((value) => {
+  pathTracer.filterGlossyFactor = value
+  pathTracer.reset()
+  saveSettings()
+})
+ptFolder.add(ptSettings, 'reset').name('🔄 Reset Samples')
+ptFolder.open()
+
 const waveFolder = gui.addFolder('Wave Properties')
+waveFolder.add(waveParams, 'paused').name('Pause Animation')
 waveFolder.add(waveParams, 'scale', 0, 1, 0.01).name('Wave Scale').onChange(saveSettings)
 waveFolder.add(waveParams, 'steepness', 0, 1, 0.01).name('Choppiness').onChange(saveSettings)
 waveFolder.add(waveParams, 'speed', 0, 3, 0.1).name('Speed').onChange(saveSettings)
@@ -519,9 +519,22 @@ waveFolder.add(waveParams, 'seed', 1, 10000, 1).name('Seed').onChange((value) =>
 waveFolder.open()
 
 const materialFolder = gui.addFolder('Material Properties')
-materialFolder.add(planeMaterial, 'metalness', 0, 1, 0.01).name('Metalness').onChange(saveSettings)
-materialFolder.add(planeMaterial, 'roughness', 0, 1, 0.01).name('Roughness').onChange(saveSettings)
-materialFolder.add(planeMaterial, 'envMapIntensity', 0, 3, 0.1).name('Env Map Intensity').onChange(saveSettings)
+materialFolder.add(planeMaterial, 'metalness', 0, 1, 0.01).name('Metalness').onChange(() => {
+  pathTracer.reset()
+  saveSettings()
+})
+materialFolder.add(planeMaterial, 'roughness', 0, 1, 0.01).name('Roughness').onChange(() => {
+  pathTracer.reset()
+  saveSettings()
+})
+materialFolder.add(planeMaterial, 'clearcoat', 0, 1, 0.01).name('Clearcoat').onChange(() => {
+  pathTracer.reset()
+  saveSettings()
+})
+materialFolder.add(planeMaterial, 'clearcoatRoughness', 0, 1, 0.01).name('Clearcoat Roughness').onChange(() => {
+  pathTracer.reset()
+  saveSettings()
+})
 materialFolder.open()
 
 const planeFolder = gui.addFolder('Plane Settings')
@@ -541,43 +554,25 @@ planeFolder.add(planeSettings, 'segmentsY', 10, 200, 10).name('Segments Y').onCh
   createPlane()
   saveSettings()
 })
-planeFolder.add(planeSettings, 'wireframe').name('Wireframe').onChange((value) => {
-  planeMaterial.wireframe = value
-  // Set color to black in wireframe mode for better visibility
-  if (value) {
-    planeMaterial.color.setHex(0x000000)
-  } else {
-    planeMaterial.color.setHex(0xffffff)
-  }
-  saveSettings()
-})
-planeFolder.open()
 
 const environmentFolder = gui.addFolder('Environment')
 environmentFolder.add(hdriSettings, 'showBackground').name('Show HDRI Background').onChange((value) => {
-  if (hdriSphere) {
-    hdriSphere.visible = value
-    scene.background = value ? null : new THREE.Color(hdriSettings.backgroundColor)
-  }
+  scene.background = value ? hdriTexture : new THREE.Color(hdriSettings.backgroundColor)
+  pathTracer.reset()
   saveSettings()
 })
 environmentFolder.addColor(hdriSettings, 'backgroundColor').name('Background Color').onChange((value) => {
   if (!hdriSettings.showBackground) {
     scene.background = new THREE.Color(value)
   }
+  pathTracer.reset()
   saveSettings()
 })
-environmentFolder.add(renderer, 'toneMappingExposure', 0, 5, 0.1).name('Exposure').onChange(saveSettings)
-environmentFolder.add(hdriSettings, 'rotationX', -180, 180, 1).name('Rotation X (Pitch)').onChange(() => {
-  updateHDRIRotation()
+environmentFolder.add(renderer, 'toneMappingExposure', 0, 5, 0.1).name('Exposure').onChange(() => {
   saveSettings()
 })
-environmentFolder.add(hdriSettings, 'rotationY', -180, 180, 1).name('Rotation Y (Yaw)').onChange(() => {
-  updateHDRIRotation()
-  saveSettings()
-})
-environmentFolder.add(hdriSettings, 'rotationZ', -180, 180, 1).name('Rotation Z (Roll)').onChange(() => {
-  updateHDRIRotation()
+environmentFolder.add(hdriSettings, 'intensity', 0, 5, 0.1).name('HDRI Intensity').onChange(() => {
+  pathTracer.reset()
   saveSettings()
 })
 environmentFolder.open()
@@ -639,15 +634,12 @@ function gerstnerWave(x, z, waveData, time, globalDirection, globalAlignment, gl
   const c = Math.sqrt(g / k)
 
   // Calculate direction vector with alignment control
-  // alignment = 1: all waves same direction (offset scaled to 0)
-  // alignment = 0: waves maximally spread (full offset)
   const spreadOffset = directionOffset * (1 - globalAlignment)
   const angle = (globalDirection + spreadOffset) * Math.PI / 180
   const Dx = Math.cos(angle)
   const Dz = Math.sin(angle)
 
-  // Calculate phase (φ = k(D·[x,z] - ct) + phaseOffset)
-  // The phaseOffset breaks uniformity by making each wave start at a different point
+  // Calculate phase
   const phase = k * (Dx * x + Dz * z - c * time) + phaseOffset
 
   // Calculate steepness (Q) - constrained to prevent loops
@@ -666,61 +658,111 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight
   camera.updateProjectionMatrix()
   renderer.setSize(window.innerWidth, window.innerHeight)
+  pathTracer.setSize(window.innerWidth, window.innerHeight)
+  pathTracer.reset()
 })
+
+// Stats display
+const statsDiv = document.createElement('div')
+statsDiv.style.position = 'absolute'
+statsDiv.style.top = '10px'
+statsDiv.style.left = '10px'
+statsDiv.style.color = 'white'
+statsDiv.style.fontFamily = 'monospace'
+statsDiv.style.fontSize = '12px'
+statsDiv.style.backgroundColor = 'rgba(0, 0, 0, 0.7)'
+statsDiv.style.padding = '10px'
+statsDiv.style.borderRadius = '4px'
+statsDiv.style.pointerEvents = 'none'
+document.body.appendChild(statsDiv)
 
 // Animation loop
 let time = 0
+let lastBVHUpdate = 0
+const BVH_UPDATE_INTERVAL = 100 // Update BVH every 100ms when waves are animated
+
 function animate() {
   requestAnimationFrame(animate)
 
-  time += 0.016 * waveParams.speed
+  const now = performance.now()
 
-  // Update wave vertices using Gerstner waves
-  if (planeGeometry && originalPositions) {
-    const positionAttribute = planeGeometry.attributes.position
-    const activeWaveCount = Math.floor(waveParams.waveCount)
+  if (!waveParams.paused) {
+    time += 0.016 * waveParams.speed
 
-    for (let i = 0; i < positionAttribute.count; i++) {
-      const origX = originalPositions[i * 3]
-      const origZ = originalPositions[i * 3 + 1]
+    // Update wave vertices using Gerstner waves
+    if (planeGeometry && originalPositions) {
+      const positionAttribute = planeGeometry.attributes.position
+      const activeWaveCount = Math.floor(waveParams.waveCount)
 
-      // Accumulate displacement from all wave components
-      let totalX = 0
-      let totalY = 0
-      let totalZ = 0
+      for (let i = 0; i < positionAttribute.count; i++) {
+        const origX = originalPositions[i * 3]
+        const origZ = originalPositions[i * 3 + 1]
 
-      // Only use the specified number of waves
-      for (let w = 0; w < activeWaveCount; w++) {
-        const displacement = gerstnerWave(
-          origX,
-          origZ,
-          waves[w],
-          time,
-          waveParams.direction,
-          waveParams.alignment,
-          waveParams.scale,
-          waveParams.steepness,
-          activeWaveCount
-        )
+        // Accumulate displacement from all wave components
+        let totalX = 0
+        let totalY = 0
+        let totalZ = 0
 
-        totalX += displacement.x
-        totalY += displacement.y
-        totalZ += displacement.z
+        // Only use the specified number of waves
+        for (let w = 0; w < activeWaveCount; w++) {
+          const displacement = gerstnerWave(
+            origX,
+            origZ,
+            waves[w],
+            time,
+            waveParams.direction,
+            waveParams.alignment,
+            waveParams.scale,
+            waveParams.steepness,
+            activeWaveCount
+          )
+
+          totalX += displacement.x
+          totalY += displacement.y
+          totalZ += displacement.z
+        }
+
+        // Apply the accumulated displacement
+        positionAttribute.setX(i, origX + totalX)
+        positionAttribute.setY(i, origZ + totalZ)
+        positionAttribute.setZ(i, totalY) // Height displacement
       }
 
-      // Apply the accumulated displacement
-      // Note: plane is rotated, so we need to map Gerstner Y to Three.js Z (up)
-      positionAttribute.setX(i, origX + totalX)
-      positionAttribute.setY(i, origZ + totalZ)
-      positionAttribute.setZ(i, totalY) // Height displacement
-    }
+      positionAttribute.needsUpdate = true
+      planeGeometry.computeVertexNormals()
 
-    positionAttribute.needsUpdate = true
-    planeGeometry.computeVertexNormals() // Recalculate normals for proper lighting/reflections
+      needsBVHRebuild = true
+    }
   }
 
   controls.update()
+
+  // Rebuild BVH if needed (throttled for animated waves)
+  if (needsBVHRebuild && (waveParams.paused || now - lastBVHUpdate > BVH_UPDATE_INTERVAL)) {
+    pathTracer.updateBVH()
+    pathTracer.reset()
+    needsBVHRebuild = false
+    lastBVHUpdate = now
+  }
+
+  // Render with path tracer or standard renderer
+  if (ptSettings.enabled && !ptSettings.pause) {
+    pathTracer.update()
+  }
+
+  renderer.setRenderTarget(null)
   renderer.render(scene, camera)
+
+  // Update stats
+  if (ptSettings.enabled) {
+    statsDiv.innerHTML = `
+      Samples: ${pathTracer.samples}
+      Bounces: ${pathTracer.bounces}
+      Tiles: ${pathTracer.tiles.x}x${pathTracer.tiles.y}
+    `
+  } else {
+    statsDiv.innerHTML = 'Path Tracing Disabled'
+  }
 }
 
 animate()
