@@ -183,7 +183,7 @@ exrLoader.load(
     updateHDRIRotation()
   },
   (progress) => {
-    console.log('Loading HDRI:', (progress.loaded / progress.total * 100).toFixed(2) + '%')
+    // console.log('Loading HDRI:', (progress.loaded / progress.total * 100).toFixed(2) + '%')
   },
   (error) => {
     console.error('Error loading HDRI:', error)
@@ -421,9 +421,15 @@ function loadSettings() {
 
       // Apply material properties
       if (settings.materialProps) {
-        planeMaterial.metalness = settings.materialProps.metalness
-        planeMaterial.roughness = settings.materialProps.roughness
-        planeMaterial.envMapIntensity = settings.materialProps.envMapIntensity
+        if (settings.materialProps.metalness !== undefined) {
+          planeMaterial.metalness = settings.materialProps.metalness
+        }
+        if (settings.materialProps.roughness !== undefined) {
+          planeMaterial.roughness = settings.materialProps.roughness
+        }
+        if (settings.materialProps.envMapIntensity !== undefined) {
+          planeMaterial.envMapIntensity = settings.materialProps.envMapIntensity
+        }
       }
 
       // Apply exposure
