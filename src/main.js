@@ -296,8 +296,9 @@ function animateCameraToViewpoint(targetPos, targetLookAt, targetQuat, duration 
     if (t < 1) {
       requestAnimationFrame(animate)
     } else {
-      controls.enabled = true
+      // Final update before re-enabling controls to prevent snap
       controls.update()
+      controls.enabled = true
       isAnimatingCamera = false
     }
   }
