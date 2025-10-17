@@ -770,7 +770,7 @@ function animate() {
     const hint = waveParams.paused ? '✓ Animation paused - converging' : '💡 Pause animation for clean render'
     // Use fixed-width span to prevent jitter
     statsDiv.innerHTML = `
-      Samples: <span style="display: inline-block; min-width: 50px; text-align: right;">${pathTracer.samples}</span> ${status}<br>
+      Samples: <span style="display: inline-block; min-width: 50px; text-align: right;">${Math.floor(pathTracer.samples)}</span> ${status}<br>
       Bounces: ${pathTracer.bounces}<br>
       Tiles: ${pathTracer.tiles.x}x${pathTracer.tiles.y}<br>
       ${hint}
