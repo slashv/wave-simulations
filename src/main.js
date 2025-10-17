@@ -146,20 +146,36 @@ const fragmentShader = `
     vec3 viewDir = normalize(viewPosition - vWorldPosition);
     vec3 normal = normalize(vNormal);
 
-    // Sample planar reflection
-    vec2 reflectionUV = vReflectionCoords.xy / vReflectionCoords.w;
+    // Calculate reflection direction based on wave normal
+    vec3 reflectDir = reflect(-viewDir, normal);
+
+    // Get base reflection UV from planar mapping
+    vec2 baseReflectionUV = vReflectionCoords.xy / vReflectionCoords.w;
+
+    // Perturb the UV based on the surface normal to simulate wave distortion
+    // Use the tangent-space normal components to offset the reflection
+    vec3 viewSpaceNormal = normalize((vec4(normal, 0.0)).xyz);
+    vec2 normalDistortion = viewSpaceNormal.xz * 0.1; // Distortion strength
+
+    vec2 reflectionUV = baseReflectionUV + normalDistortion;
+
+    // Clamp UV to valid range
+    reflectionUV = clamp(reflectionUV, 0.0, 1.0);
+
+    // Sample scene reflection using perturbed UVs based on normals
     vec4 sceneReflection = texture2D(reflectionMap, reflectionUV);
 
-    // Sample HDRI for areas not covered by scene reflections
-    vec3 reflectDir = reflect(-viewDir, normal);
+    // Sample HDRI for fallback
     vec3 rotatedReflectDir = hdriRotationMatrix * reflectDir;
     vec2 hdriUV = directionToEquirectangular(rotatedReflectDir);
     vec4 envColor = texture2D(hdriMap, hdriUV);
     vec3 hdrColor = envColor.rgb * 1.5;
     vec3 hdriReflection = ACESFilmicToneMapping(hdrColor);
 
-    // Blend scene reflection with HDRI (prefer scene reflection)
-    vec3 reflection = mix(hdriReflection, sceneReflection.rgb, sceneReflection.a);
+    // Blend scene reflection with HDRI
+    // Use scene reflection where available, fall back to HDRI
+    float reflectionStrength = step(0.01, sceneReflection.a);
+    vec3 reflection = mix(hdriReflection, sceneReflection.rgb, reflectionStrength);
 
     // Mix with base color based on metalness
     vec3 baseColor = vec3(1.0);
