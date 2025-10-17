@@ -39,157 +39,6 @@ const planeSettings = {
   wireframe: false
 }
 
-let planeGeometry = null
-let plane = null
-const planeMaterial = new THREE.MeshStandardMaterial({
-  color: 0xffffff,
-  metalness: 0.9,
-  roughness: 0.1,
-  envMapIntensity: 1.0
-})
-
-let originalPositions = null
-
-function createPlane() {
-  // Remove existing plane
-  if (plane) {
-    scene.remove(plane)
-  }
-  if (planeGeometry) {
-    planeGeometry.dispose()
-  }
-
-  // Create new plane with current settings
-  planeGeometry = new THREE.PlaneGeometry(
-    planeSettings.width,
-    planeSettings.height,
-    planeSettings.segmentsX,
-    planeSettings.segmentsY
-  )
-
-  // Store original vertex positions
-  const positionAttribute = planeGeometry.attributes.position
-  originalPositions = new Float32Array(positionAttribute.array)
-
-  plane = new THREE.Mesh(planeGeometry, planeMaterial)
-  plane.rotation.x = -Math.PI / 2 // Rotate to lay flat
-  scene.add(plane)
-}
-
-createPlane()
-
-// HDRI settings
-const hdriSettings = {
-  showBackground: false,
-  backgroundColor: '#ffffff',
-  rotationX: 0,
-  rotationY: 0,
-  rotationZ: 0
-}
-
-let hdriTexture = null
-let hdriSphere = null
-let envSphere = null
-let envScene = null
-let cubeCamera = null
-let pmremGenerator = null
-
-// Function to update HDRI rotation
-function updateHDRIRotation() {
-  if (!hdriSphere) return
-
-  hdriSphere.rotation.x = hdriSettings.rotationX * Math.PI / 180
-  hdriSphere.rotation.y = hdriSettings.rotationY * Math.PI / 180
-  hdriSphere.rotation.z = hdriSettings.rotationZ * Math.PI / 180
-
-  // Also rotate the environment sphere
-  if (envSphere) {
-    envSphere.rotation.x = hdriSettings.rotationX * Math.PI / 180
-    envSphere.rotation.y = hdriSettings.rotationY * Math.PI / 180
-    envSphere.rotation.z = hdriSettings.rotationZ * Math.PI / 180
-
-    // Render environment to cube camera
-    if (cubeCamera && pmremGenerator) {
-      cubeCamera.update(renderer, envScene)
-      const renderTarget = pmremGenerator.fromCubemap(cubeCamera.renderTarget.texture)
-      scene.environment = renderTarget.texture
-    }
-  }
-}
-
-// Setup PMREM Generator for environment
-pmremGenerator = new THREE.PMREMGenerator(renderer)
-pmremGenerator.compileEquirectangularShader()
-
-// Load HDRI environment
-const exrLoader = new EXRLoader()
-exrLoader.load(
-  '/hdri.exr',
-  (texture) => {
-    console.log('HDRI loaded successfully', texture)
-
-    hdriTexture = texture
-
-    // Create background sphere for visual HDRI display
-    const sphereGeometry = new THREE.SphereGeometry(500, 60, 40)
-    sphereGeometry.scale(-1, 1, 1) // Flip inside out
-
-    // Clone texture for background display
-    const bgTexture = texture.clone()
-    bgTexture.mapping = THREE.UVMapping
-    bgTexture.needsUpdate = true
-
-    const sphereMaterial = new THREE.MeshBasicMaterial({
-      map: bgTexture,
-      side: THREE.FrontSide,
-      toneMapped: false
-    })
-
-    hdriSphere = new THREE.Mesh(sphereGeometry, sphereMaterial)
-    hdriSphere.visible = hdriSettings.showBackground
-    scene.add(hdriSphere)
-
-    // Create separate environment scene with sphere for reflections
-    envScene = new THREE.Scene()
-
-    const envSphereGeometry = new THREE.SphereGeometry(100, 60, 40)
-    envSphereGeometry.scale(-1, 1, 1)
-
-    const envTexture = texture.clone()
-    envTexture.mapping = THREE.UVMapping
-    envTexture.needsUpdate = true
-
-    const envSphereMaterial = new THREE.MeshBasicMaterial({
-      map: envTexture,
-      side: THREE.FrontSide
-    })
-
-    envSphere = new THREE.Mesh(envSphereGeometry, envSphereMaterial)
-    envScene.add(envSphere)
-
-    // Create cube camera for environment
-    cubeCamera = new THREE.CubeCamera(0.1, 1000, new THREE.WebGLCubeRenderTarget(512))
-    cubeCamera.update(renderer, envScene)
-
-    // Generate environment map from cube camera
-    const renderTarget = pmremGenerator.fromCubemap(cubeCamera.renderTarget.texture)
-    scene.environment = renderTarget.texture
-
-    // Set initial background
-    if (!hdriSettings.showBackground) {
-      scene.background = new THREE.Color(hdriSettings.backgroundColor)
-    }
-
-    updateHDRIRotation()
-  },
-  (progress) => {
-    console.log('Loading HDRI:', (progress.loaded / progress.total * 100).toFixed(2) + '%')
-  },
-  (error) => {
-    console.error('Error loading HDRI:', error)
-  }
-)
-
 // Gerstner wave parameters
 const waveParams = {
   scale: 0.15,
@@ -201,7 +50,7 @@ const waveParams = {
   seed: 1
 }
 
-// Seeded random number generator (using Mulberry32)
+// Seeded random number generator
 function seededRandom(seed) {
   return function() {
     seed = (seed + 0x6D2B79F5) | 0
@@ -211,47 +60,184 @@ function seededRandom(seed) {
   }
 }
 
-// Generate waves based on seed
+// Generate waves
 let waves = []
-
 function generateWaves(seed) {
   const random = seededRandom(seed)
   const newWaves = []
-
-  // Base wavelengths for different wave scales
   const baseWavelengths = [2.0, 1.5, 1.2, 1.0, 0.8, 0.6, 0.5, 0.4]
   const baseAmplitudes = [0.3, 0.25, 0.2, 0.15, 0.12, 0.1, 0.08, 0.06]
 
   for (let i = 0; i < 8; i++) {
-    // Randomize direction: spread around cardinal directions with variation
-    const baseDirection = i * 45  // Start with evenly distributed
-    const directionSpread = 30    // ±30 degrees variation
+    const baseDirection = i * 45
+    const directionSpread = 30
     const directionOffset = baseDirection + (random() * 2 - 1) * directionSpread
-
-    // Randomize wavelength: ±30% variation
-    const wavelengthVariation = 0.3
-    const wavelength = baseWavelengths[i] * (1 + (random() * 2 - 1) * wavelengthVariation)
-
-    // Randomize amplitude: ±20% variation
-    const amplitudeVariation = 0.2
-    const amplitude = baseAmplitudes[i] * (1 + (random() * 2 - 1) * amplitudeVariation)
-
-    // Random phase offset (0 to 2π) - MOST IMPORTANT for breaking uniformity
+    const wavelength = baseWavelengths[i] * (1 + (random() * 2 - 1) * 0.3)
+    const amplitude = baseAmplitudes[i] * (1 + (random() * 2 - 1) * 0.2)
     const phaseOffset = random() * Math.PI * 2
 
-    newWaves.push({
-      amplitude,
-      wavelength,
-      directionOffset,
-      phaseOffset
-    })
+    newWaves.push({ amplitude, wavelength, directionOffset, phaseOffset })
   }
-
   waves = newWaves
 }
-
-// Initialize waves with default seed
 generateWaves(waveParams.seed)
+
+// Custom shader material for ray-traced reflections
+let hdriTexture = null
+let planeMaterial = null
+let planeGeometry = null
+let plane = null
+let originalPositions = null
+
+// Vertex shader - handles Gerstner wave displacement
+const vertexShader = `
+  varying vec3 vPosition;
+  varying vec3 vNormal;
+  varying vec3 vWorldPosition;
+
+  void main() {
+    vPosition = position;
+    vNormal = normalize(normalMatrix * normal);
+
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vWorldPosition = worldPosition.xyz;
+
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`
+
+// Fragment shader - ray tracing for HDRI reflections
+const fragmentShader = `
+  uniform sampler2D hdriMap;
+  uniform vec3 viewPosition;
+  uniform float metalness;
+  uniform float roughness;
+  uniform mat3 hdriRotationMatrix;
+
+  varying vec3 vPosition;
+  varying vec3 vNormal;
+  varying vec3 vWorldPosition;
+
+  #define PI 3.14159265359
+
+  // Convert 3D direction to equirectangular UV coordinates
+  vec2 directionToEquirectangular(vec3 dir) {
+    vec3 n = normalize(dir);
+    vec2 uv;
+    uv.x = atan(n.z, n.x) / (2.0 * PI) + 0.5;
+    // Flip Y to match HDRI orientation
+    uv.y = 1.0 - (asin(clamp(n.y, -1.0, 1.0)) / PI + 0.5);
+    return uv;
+  }
+
+  // Simple random for roughness sampling
+  float random(vec2 st) {
+    return fract(sin(dot(st.xy, vec2(12.9898, 78.233))) * 43758.5453123);
+  }
+
+  void main() {
+    // Calculate view direction (from surface to camera)
+    vec3 viewDir = normalize(viewPosition - vWorldPosition);
+
+    // Use the normal as-is (we flipped the UV mapping instead)
+    vec3 normal = normalize(vNormal);
+
+    // Calculate reflection direction
+    // For a camera looking down at a horizontal surface:
+    // - viewDir points up (surface to camera)
+    // - normal points up (surface normal)
+    // - incident ray (-viewDir) points down (camera to surface)
+    // - reflected ray should point up (toward sky)
+    vec3 reflectDir = reflect(-viewDir, normal);
+
+    // Add roughness by perturbing the reflection direction
+    if (roughness > 0.01) {
+      vec3 randomVec = vec3(
+        random(vWorldPosition.xy) - 0.5,
+        random(vWorldPosition.yz) - 0.5,
+        random(vWorldPosition.zx) - 0.5
+      );
+      reflectDir = normalize(reflectDir + randomVec * roughness * 0.5);
+    }
+
+    // Apply HDRI rotation to the reflection direction
+    vec3 rotatedReflectDir = hdriRotationMatrix * reflectDir;
+
+    // Sample HDRI using rotated reflected direction
+    vec2 uv = directionToEquirectangular(rotatedReflectDir);
+    vec4 envColor = texture2D(hdriMap, uv);
+
+    // Apply exposure (matching renderer exposure of 1.5)
+    vec3 hdrColor = envColor.rgb * 1.5;
+
+    // Apply tone mapping to convert HDR to LDR (using Three.js built-in)
+    vec3 toneMappedColor = ACESFilmicToneMapping(hdrColor);
+
+    // Mix with base color based on metalness
+    vec3 baseColor = vec3(1.0);
+    vec3 finalColor = mix(baseColor * toneMappedColor * 0.5, toneMappedColor, metalness);
+
+    // Simple Fresnel effect
+    float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 3.0);
+    finalColor = mix(finalColor, toneMappedColor, fresnel * 0.3);
+
+    gl_FragColor = vec4(finalColor, 1.0);
+  }
+`
+
+function createPlaneMaterial() {
+  if (!hdriTexture) return null
+
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      hdriMap: { value: hdriTexture },
+      viewPosition: { value: camera.position.clone() },
+      metalness: { value: 0.9 },
+      roughness: { value: 0.1 },
+      hdriRotationMatrix: { value: new THREE.Matrix3() }
+    },
+    vertexShader,
+    fragmentShader,
+    side: THREE.DoubleSide
+  })
+}
+
+function createPlane() {
+  if (plane) {
+    scene.remove(plane)
+  }
+  if (planeGeometry) {
+    planeGeometry.dispose()
+  }
+
+  planeGeometry = new THREE.PlaneGeometry(
+    planeSettings.width,
+    planeSettings.height,
+    planeSettings.segmentsX,
+    planeSettings.segmentsY
+  )
+
+  const positionAttribute = planeGeometry.attributes.position
+  originalPositions = new Float32Array(positionAttribute.array)
+
+  if (planeMaterial) {
+    plane = new THREE.Mesh(planeGeometry, planeMaterial)
+    plane.rotation.x = -Math.PI / 2
+    scene.add(plane)
+  }
+}
+
+// HDRI settings
+const hdriSettings = {
+  showBackground: false,
+  backgroundColor: '#ffffff',
+  rotationX: 0,
+  rotationY: 0,
+  rotationZ: 0
+}
+
+// HDRI background sphere
+let hdriSphere = null
 
 // Camera viewpoints
 let viewpoints = []
@@ -263,11 +249,27 @@ const defaults = {
   planeSettings: { ...planeSettings },
   hdriSettings: { ...hdriSettings },
   materialProps: {
-    metalness: planeMaterial.metalness,
-    roughness: planeMaterial.roughness,
-    envMapIntensity: planeMaterial.envMapIntensity
+    metalness: 0.9,
+    roughness: 0.1
   },
   exposure: renderer.toneMappingExposure
+}
+
+// Function to update HDRI rotation
+function updateHDRIRotation() {
+  if (!hdriSphere) return
+
+  hdriSphere.rotation.x = hdriSettings.rotationX * Math.PI / 180
+  hdriSphere.rotation.y = hdriSettings.rotationY * Math.PI / 180
+  hdriSphere.rotation.z = hdriSettings.rotationZ * Math.PI / 180
+
+  // Update the rotation matrix for the shader
+  if (planeMaterial) {
+    // Get the rotation matrix from the sphere's world matrix
+    hdriSphere.updateMatrixWorld()
+    const rotationMatrix = new THREE.Matrix3().setFromMatrix4(hdriSphere.matrixWorld)
+    planeMaterial.uniforms.hdriRotationMatrix.value = rotationMatrix
+  }
 }
 
 // Smooth camera animation
@@ -275,38 +277,25 @@ function animateCameraToViewpoint(targetPos, targetLookAt, targetQuat, duration 
   if (isAnimatingCamera) return
 
   isAnimatingCamera = true
-
-  // Disable controls during animation to prevent interference
   controls.enabled = false
 
-  // Store starting state - IMPORTANT: Clone/copy, don't reference!
   const startPos = camera.position.clone()
   const startLookAt = controls.target.clone()
   const startQuat = camera.quaternion.clone()
-
   const startTime = Date.now()
 
   function animate() {
     const elapsed = Date.now() - startTime
     const t = Math.min(elapsed / duration, 1)
-
-    // Easing function (ease in-out)
     const eased = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t
 
-    // Interpolate position
     camera.position.lerpVectors(startPos, targetPos, eased)
-
-    // Interpolate target
     controls.target.lerpVectors(startLookAt, targetLookAt, eased)
-
-    // Interpolate rotation using quaternion slerp
-    // This is the key - slerp handles rotation smoothly including roll
     camera.quaternion.slerpQuaternions(startQuat, targetQuat, eased)
 
     if (t < 1) {
       requestAnimationFrame(animate)
     } else {
-      // Re-enable controls and update to sync internal state
       controls.enabled = true
       controls.update()
       isAnimatingCamera = false
@@ -398,40 +387,28 @@ function loadSettings() {
     try {
       const settings = JSON.parse(saved)
 
-      // Apply wave params
       if (settings.waveParams) {
         Object.assign(waveParams, settings.waveParams)
         generateWaves(waveParams.seed)
       }
 
-      // Apply plane settings
       if (settings.planeSettings) {
         Object.assign(planeSettings, settings.planeSettings)
-        createPlane()
-        if (planeSettings.wireframe) {
-          planeMaterial.wireframe = true
-          planeMaterial.color.setHex(0x000000)
-        }
       }
 
-      // Apply HDRI settings
       if (settings.hdriSettings) {
         Object.assign(hdriSettings, settings.hdriSettings)
       }
 
-      // Apply material properties
-      if (settings.materialProps) {
-        planeMaterial.metalness = settings.materialProps.metalness
-        planeMaterial.roughness = settings.materialProps.roughness
-        planeMaterial.envMapIntensity = settings.materialProps.envMapIntensity
+      if (settings.materialProps && planeMaterial) {
+        planeMaterial.uniforms.metalness.value = settings.materialProps.metalness
+        planeMaterial.uniforms.roughness.value = settings.materialProps.roughness
       }
 
-      // Apply exposure
       if (settings.exposure !== undefined) {
         renderer.toneMappingExposure = settings.exposure
       }
 
-      // Load viewpoints
       if (settings.viewpoints) {
         viewpoints = settings.viewpoints
       }
@@ -448,9 +425,8 @@ function saveSettings() {
     planeSettings: { ...planeSettings },
     hdriSettings: { ...hdriSettings },
     materialProps: {
-      metalness: planeMaterial.metalness,
-      roughness: planeMaterial.roughness,
-      envMapIntensity: planeMaterial.envMapIntensity
+      metalness: planeMaterial ? planeMaterial.uniforms.metalness.value : 0.9,
+      roughness: planeMaterial ? planeMaterial.uniforms.roughness.value : 0.1
     },
     exposure: renderer.toneMappingExposure,
     viewpoints: viewpoints
@@ -460,17 +436,12 @@ function saveSettings() {
 
 // Reset to defaults
 function resetToDefaults() {
-  // Reset wave params
   Object.assign(waveParams, defaults.waveParams)
   generateWaves(waveParams.seed)
 
-  // Reset plane settings
   Object.assign(planeSettings, defaults.planeSettings)
   createPlane()
-  planeMaterial.wireframe = defaults.planeSettings.wireframe
-  planeMaterial.color.setHex(0xffffff)
 
-  // Reset HDRI settings
   Object.assign(hdriSettings, defaults.hdriSettings)
   updateHDRIRotation()
   if (hdriSphere) {
@@ -478,25 +449,89 @@ function resetToDefaults() {
     scene.background = hdriSettings.showBackground ? null : new THREE.Color(hdriSettings.backgroundColor)
   }
 
-  // Reset material properties
-  planeMaterial.metalness = defaults.materialProps.metalness
-  planeMaterial.roughness = defaults.materialProps.roughness
-  planeMaterial.envMapIntensity = defaults.materialProps.envMapIntensity
+  if (planeMaterial) {
+    planeMaterial.uniforms.metalness.value = defaults.materialProps.metalness
+    planeMaterial.uniforms.roughness.value = defaults.materialProps.roughness
+  }
 
-  // Reset exposure
   renderer.toneMappingExposure = defaults.exposure
 
-  // Update GUI
   gui.controllersRecursive().forEach(c => c.updateDisplay())
-
-  // Save reset state
   saveSettings()
 }
 
-// Load settings on startup
-loadSettings()
+// Load HDRI
+const exrLoader = new EXRLoader()
+exrLoader.load(
+  '/hdri.exr',
+  (texture) => {
+    console.log('HDRI loaded successfully', texture)
 
-// GUI controls
+    // Use the texture directly for both background and reflections
+    hdriTexture = texture
+    hdriTexture.mapping = THREE.EquirectangularReflectionMapping
+    hdriTexture.needsUpdate = true
+
+    // Create single background sphere
+    const sphereGeometry = new THREE.SphereGeometry(500, 60, 40)
+    sphereGeometry.scale(-1, 1, 1)
+
+    const sphereMaterial = new THREE.MeshBasicMaterial({
+      map: hdriTexture,
+      side: THREE.FrontSide,
+      toneMapped: false
+    })
+
+    hdriSphere = new THREE.Mesh(sphereGeometry, sphereMaterial)
+    hdriSphere.visible = hdriSettings.showBackground
+    scene.add(hdriSphere)
+
+    // Set initial background
+    if (!hdriSettings.showBackground) {
+      scene.background = new THREE.Color(hdriSettings.backgroundColor)
+    }
+
+    // Create plane with ray-traced material
+    planeMaterial = createPlaneMaterial()
+    createPlane()
+
+    // Apply saved settings if they exist
+    loadSettings()
+
+    updateHDRIRotation()
+
+    console.log('Plane created:', plane)
+  },
+  (progress) => {
+    console.log('Loading HDRI:', (progress.loaded / progress.total * 100).toFixed(2) + '%')
+  },
+  (error) => {
+    console.error('Error loading HDRI:', error)
+  }
+)
+
+// Gerstner wave function
+function gerstnerWave(x, z, waveData, time, globalDirection, globalAlignment, globalScale, globalSteepness, activeWaveCount) {
+  const g = 9.8
+  const { amplitude, wavelength, directionOffset, phaseOffset } = waveData
+  const A = amplitude * globalScale
+  const k = (2 * Math.PI) / wavelength
+  const c = Math.sqrt(g / k)
+  const spreadOffset = directionOffset * (1 - globalAlignment)
+  const angle = (globalDirection + spreadOffset) * Math.PI / 180
+  const Dx = Math.cos(angle)
+  const Dz = Math.sin(angle)
+  const phase = k * (Dx * x + Dz * z - c * time) + phaseOffset
+  const Q = globalSteepness / (k * A * activeWaveCount)
+
+  return {
+    x: Q * A * Dx * Math.cos(phase),
+    y: A * Math.sin(phase),
+    z: Q * A * Dz * Math.cos(phase)
+  }
+}
+
+// GUI
 const gui = new GUI()
 
 const waveFolder = gui.addFolder('Wave Properties')
@@ -513,9 +548,18 @@ waveFolder.add(waveParams, 'seed', 1, 10000, 1).name('Seed').onChange((value) =>
 waveFolder.open()
 
 const materialFolder = gui.addFolder('Material Properties')
-materialFolder.add(planeMaterial, 'metalness', 0, 1, 0.01).name('Metalness').onChange(saveSettings)
-materialFolder.add(planeMaterial, 'roughness', 0, 1, 0.01).name('Roughness').onChange(saveSettings)
-materialFolder.add(planeMaterial, 'envMapIntensity', 0, 3, 0.1).name('Env Map Intensity').onChange(saveSettings)
+materialFolder.add({ metalness: 0.9 }, 'metalness', 0, 1, 0.01).name('Metalness').onChange((value) => {
+  if (planeMaterial) {
+    planeMaterial.uniforms.metalness.value = value
+    saveSettings()
+  }
+})
+materialFolder.add({ roughness: 0.1 }, 'roughness', 0, 1, 0.01).name('Roughness').onChange((value) => {
+  if (planeMaterial) {
+    planeMaterial.uniforms.roughness.value = value
+    saveSettings()
+  }
+})
 materialFolder.open()
 
 const planeFolder = gui.addFolder('Plane Settings')
@@ -536,14 +580,11 @@ planeFolder.add(planeSettings, 'segmentsY', 10, 200, 10).name('Segments Y').onCh
   saveSettings()
 })
 planeFolder.add(planeSettings, 'wireframe').name('Wireframe').onChange((value) => {
-  planeMaterial.wireframe = value
-  // Set color to black in wireframe mode for better visibility
-  if (value) {
-    planeMaterial.color.setHex(0x000000)
-  } else {
-    planeMaterial.color.setHex(0xffffff)
+  if (planeMaterial) {
+    // For shader material, we need to recreate it with wireframe property
+    planeMaterial.wireframe = value
+    saveSettings()
   }
-  saveSettings()
 })
 planeFolder.open()
 
@@ -600,15 +641,12 @@ function updateViewpointsUI() {
       delete: () => deleteViewpoint(viewpoint.id)
     }
 
-    // Add go to viewpoint button
     const goController = viewpointsFolder.add(viewpointObj, 'go').name(`📍 ${viewpoint.name}`)
     viewpointControllers.push(goController)
 
-    // Add rename button
     const renameController = viewpointsFolder.add(viewpointObj, 'rename').name(`  ✏️ Rename`)
     viewpointControllers.push(renameController)
 
-    // Add delete button
     const deleteController = viewpointsFolder.add(viewpointObj, 'delete').name(`  🗑️ Delete`)
     viewpointControllers.push(deleteController)
   })
@@ -617,43 +655,6 @@ function updateViewpointsUI() {
 // Initialize viewpoints UI
 updateViewpointsUI()
 viewpointsFolder.open()
-
-// Gerstner wave function
-function gerstnerWave(x, z, waveData, time, globalDirection, globalAlignment, globalScale, globalSteepness, activeWaveCount) {
-  const g = 9.8 // gravity
-  const { amplitude, wavelength, directionOffset, phaseOffset } = waveData
-
-  // Scale amplitude by global scale
-  const A = amplitude * globalScale
-
-  // Calculate wave number (k = 2π/λ)
-  const k = (2 * Math.PI) / wavelength
-
-  // Calculate phase speed (c = √(g/k))
-  const c = Math.sqrt(g / k)
-
-  // Calculate direction vector with alignment control
-  // alignment = 1: all waves same direction (offset scaled to 0)
-  // alignment = 0: waves maximally spread (full offset)
-  const spreadOffset = directionOffset * (1 - globalAlignment)
-  const angle = (globalDirection + spreadOffset) * Math.PI / 180
-  const Dx = Math.cos(angle)
-  const Dz = Math.sin(angle)
-
-  // Calculate phase (φ = k(D·[x,z] - ct) + phaseOffset)
-  // The phaseOffset breaks uniformity by making each wave start at a different point
-  const phase = k * (Dx * x + Dz * z - c * time) + phaseOffset
-
-  // Calculate steepness (Q) - constrained to prevent loops
-  const Q = globalSteepness / (k * A * activeWaveCount)
-
-  // Gerstner wave displacement
-  return {
-    x: Q * A * Dx * Math.cos(phase),
-    y: A * Math.sin(phase),
-    z: Q * A * Dz * Math.cos(phase)
-  }
-}
 
 // Handle window resize
 window.addEventListener('resize', () => {
@@ -669,7 +670,7 @@ function animate() {
 
   time += 0.016 * waveParams.speed
 
-  // Update wave vertices using Gerstner waves
+  // Update wave vertices
   if (planeGeometry && originalPositions) {
     const positionAttribute = planeGeometry.attributes.position
     const activeWaveCount = Math.floor(waveParams.waveCount)
@@ -678,39 +679,32 @@ function animate() {
       const origX = originalPositions[i * 3]
       const origZ = originalPositions[i * 3 + 1]
 
-      // Accumulate displacement from all wave components
-      let totalX = 0
-      let totalY = 0
-      let totalZ = 0
+      let totalX = 0, totalY = 0, totalZ = 0
 
-      // Only use the specified number of waves
       for (let w = 0; w < activeWaveCount; w++) {
         const displacement = gerstnerWave(
-          origX,
-          origZ,
-          waves[w],
-          time,
-          waveParams.direction,
-          waveParams.alignment,
-          waveParams.scale,
-          waveParams.steepness,
+          origX, origZ, waves[w], time,
+          waveParams.direction, waveParams.alignment,
+          waveParams.scale, waveParams.steepness,
           activeWaveCount
         )
-
         totalX += displacement.x
         totalY += displacement.y
         totalZ += displacement.z
       }
 
-      // Apply the accumulated displacement
-      // Note: plane is rotated, so we need to map Gerstner Y to Three.js Z (up)
       positionAttribute.setX(i, origX + totalX)
       positionAttribute.setY(i, origZ + totalZ)
-      positionAttribute.setZ(i, totalY) // Height displacement
+      positionAttribute.setZ(i, totalY)
     }
 
     positionAttribute.needsUpdate = true
-    planeGeometry.computeVertexNormals() // Recalculate normals for proper lighting/reflections
+    planeGeometry.computeVertexNormals()
+  }
+
+  // Update camera position uniform for ray tracing
+  if (planeMaterial) {
+    planeMaterial.uniforms.viewPosition.value.copy(camera.position)
   }
 
   controls.update()
