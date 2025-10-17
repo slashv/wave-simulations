@@ -169,7 +169,7 @@ const waveParams = {
   direction: 0,
   waveCount: 8,
   seed: 1,
-  paused: false
+  paused: true // Start paused to allow path tracer to converge
 }
 
 // Seeded random number generator (using Mulberry32)
@@ -510,7 +510,13 @@ ptFolder.add(ptSettings, 'reset').name('🔄 Reset Samples')
 ptFolder.open()
 
 const waveFolder = gui.addFolder('Wave Properties')
-waveFolder.add(waveParams, 'paused').name('Pause Animation')
+waveFolder.add(waveParams, 'paused').name('⏸️ Pause Animation (for convergence)').onChange((value) => {
+  if (!value) {
+    // Animation resumed - reset path tracer as geometry will change
+    pathTracer.reset()
+  }
+  saveSettings()
+})
 waveFolder.add(waveParams, 'scale', 0, 1, 0.01).name('Wave Scale').onChange(saveSettings)
 waveFolder.add(waveParams, 'steepness', 0, 1, 0.01).name('Choppiness').onChange(saveSettings)
 waveFolder.add(waveParams, 'speed', 0, 3, 0.1).name('Speed').onChange(saveSettings)
@@ -760,11 +766,14 @@ function animate() {
 
   // Update stats
   if (ptSettings.enabled) {
+    const status = waveParams.paused ? '(Static - Converging)' : '(Animating - Noisy)'
+    const hint = waveParams.paused ? '✓ Animation paused - converging' : '💡 Pause animation for clean render'
     statsDiv.innerHTML = `
-      Samples: ${pathTracer.samples}
+      Samples: ${pathTracer.samples} ${status}
       Bounces: ${pathTracer.bounces}
       Tiles: ${pathTracer.tiles.x}x${pathTracer.tiles.y}
-    `
+      ${hint}
+    `.trim()
   } else {
     statsDiv.innerHTML = 'Path Tracing Disabled'
   }
