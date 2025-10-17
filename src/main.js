@@ -471,7 +471,7 @@ function resetToDefaults() {
   Object.assign(hdriSettings, defaults.hdriSettings)
   updateHDRIRotation()
   if (hdriSphere) {
-    hdriSphere.visible = hdriSettings.showBackground
+    hdriSphere.layers.set(hdriSettings.showBackground ? 0 : 1)
     scene.background = hdriSettings.showBackground ? null : new THREE.Color(hdriSettings.backgroundColor)
   }
 
@@ -511,6 +511,8 @@ exrLoader.load(
 
     // Create reflection camera
     reflectionCamera = camera.clone()
+    // Reflection camera sees both layer 0 (normal objects) and layer 1 (HDRI when hidden)
+    reflectionCamera.layers.enableAll()
 
     // Create single background sphere
     const sphereGeometry = new THREE.SphereGeometry(500, 60, 40)
@@ -523,7 +525,9 @@ exrLoader.load(
     })
 
     hdriSphere = new THREE.Mesh(sphereGeometry, sphereMaterial)
-    hdriSphere.visible = hdriSettings.showBackground
+    // Use layers to control visibility per camera
+    // Layer 0 = main camera, Layer 1 = reflection camera only
+    hdriSphere.layers.set(hdriSettings.showBackground ? 0 : 1)
     scene.add(hdriSphere)
 
     // Set initial background
@@ -648,7 +652,8 @@ planeFolder.open()
 const environmentFolder = gui.addFolder('Environment')
 environmentFolder.add(hdriSettings, 'showBackground').name('Show HDRI Background').onChange((value) => {
   if (hdriSphere) {
-    hdriSphere.visible = value
+    // Layer 0 = visible to main camera, Layer 1 = only visible to reflection camera
+    hdriSphere.layers.set(value ? 0 : 1)
     scene.background = value ? null : new THREE.Color(hdriSettings.backgroundColor)
   }
   saveSettings()
